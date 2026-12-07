@@ -1,0 +1,869 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LLM Techniques</title>
+<style>
+:root {
+  color-scheme: light;
+  --ink: #1b1b1b;
+  --muted: #626262;
+  --line: #dedede;
+  --wash: #f7f7f7;
+  --white: #fff;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --serif: Georgia, "Times New Roman", serif;
+  --mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--white); color: var(--ink); font: 15px/1.5 var(--sans); }
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: default; }
+button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible, [tabindex]:focus-visible {
+  outline: 2px solid #535353; outline-offset: 3px;
+}
+[hidden] { display: none !important; }
+a { color: inherit; text-underline-offset: 3px; }
+.wrap { max-width: 1504px; padding-inline: clamp(22px, 4.1vw, 62px); margin-inline: auto; }
+.mast { border-bottom: 1px solid var(--line); }
+.mast-inner { height: 60px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.wordmark { display: flex; align-items: center; gap: 11px; font-size: 14px; font-weight: 680; letter-spacing: -.015em; }
+.mark { position: relative; width: 22px; height: 22px; border: 1px solid #343434; border-radius: 4px; }
+.mark::before, .mark::after { content: ""; position: absolute; left: 5px; width: 10px; border-top: 1px solid #343434; transform: skewY(-20deg); }
+.mark::before { top: 8px; }
+.mark::after { top: 12px; }
+#catalog-count { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.intro { padding-top: 30px; padding-bottom: 24px; background: var(--wash); border-bottom: 1px solid var(--line); }
+h1, h2 { font-family: var(--serif); font-weight: 400; }
+h1 { margin: 0; font-size: clamp(38px, 5vw, 62px); line-height: 1.07; letter-spacing: -.052em; }
+.intro p { margin: 11px 0 22px; color: var(--muted); font-size: 15px; }
+.controls { display: flex; gap: 10px; align-items: stretch; }
+.search-field {
+  position: relative; flex: 1; min-width: 0; display: flex; align-items: center;
+  background: var(--white); border: 1px solid #c7c7c7; border-radius: 7px;
+}
+.search-field:focus-within { border-color: #555; box-shadow: 0 0 0 1px #555; }
+.lens { width: 13px; height: 13px; margin-left: 15px; margin-right: 7px; border: 1.5px solid #505050; border-radius: 50%; position: relative; flex: none; }
+.lens::after { content: ""; position: absolute; right: -5px; bottom: -3px; width: 6px; height: 1.5px; background: #505050; transform: rotate(45deg); }
+.search-field input { flex: 1; min-width: 0; height: 47px; padding: 0 11px; border: none; background: transparent; outline: none; }
+.search-field input::placeholder { color: #686868; }
+.search-field input:focus-visible { outline: none; }
+.clear { margin-right: 7px; padding: 0; width: 30px; height: 30px; color: #4e4e4e; background: transparent; border: 0; border-radius: 4px; font-size: 21px; line-height: 1; }
+.clear:hover, .quiet:hover { background: #ededed; }
+.mode { display: flex; align-items: center; padding: 4px; border: 1px solid var(--line); border-radius: 7px; background: #ededed; gap: 3px; }
+.mode button { padding: 8px 13px; border-radius: 4px; border: 0; background: transparent; color: #555; font-size: 13px; white-space: nowrap; }
+.mode button[aria-pressed="true"] { color: var(--white); background: #242424; }
+.mode button:disabled { color: #767676; }
+.filter {
+  display: flex; align-items: center; gap: 9px; padding: 0 11px;
+  border: 1px solid var(--line); border-radius: 7px; background: var(--white);
+}
+.filter span { color: #595959; font-size: 12px; }
+.filter select { width: 188px; min-height: 44px; padding-right: 11px; border: 0; background: var(--white); font-size: 13px; }
+.filter select:focus-visible { outline-offset: 0; }
+.workspace { min-width: 0; display: grid; grid-template-columns: minmax(290px, 342px) minmax(0, 1fr); }
+.pane { position: sticky; top: 0; align-self: start; border-right: 1px solid var(--line); min-width: 0; }
+.pane-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 16px 15px 13px 0; border-bottom: 1px solid var(--line);
+}
+#results-label { font-size: 13px; font-weight: 650; color: #444; font-variant-numeric: tabular-nums; }
+.sort { padding: 4px 5px; background: var(--white); border: 1px solid var(--line); border-radius: 4px; color: #4d4d4d; font-size: 12px; }
+.results { height: min(720px, calc(100dvh - 321px)); min-height: 320px; overflow: auto; scrollbar-width: thin; scrollbar-color: #c2c2c2 transparent; }
+.result {
+  position: relative; width: 100%; padding: 14px 18px 14px 12px; display: block; text-align: left;
+  background: var(--white); border: 0; border-bottom: 1px solid #e7e7e7;
+}
+.result:hover { background: #f8f8f8; }
+.result[aria-current="true"] { background: #ededed; }
+.result[aria-current="true"]::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 3px; background: #292929; }
+.result:focus-visible { outline-offset: -3px; }
+.result-title { display: block; line-height: 1.36; font-weight: 660; font-size: 14px; }
+.result-summary { display: -webkit-box; margin-top: 5px; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.result-categories { display: block; margin-top: 6px; color: #4d4d4d; font-size: 11px; line-height: 1.35; }
+.result-sources { display: block; margin-top: 8px; font: 10.5px/1.3 var(--mono); color: #585858; }
+.detail { min-width: 0; padding: 24px clamp(22px, 4vw, 66px) 60px; }
+.reader { width: min(100%, 820px); margin-inline: auto; }
+.detail-bar { min-height: 28px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.source-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.tag { padding: 3px 7px; border: 1px solid #d8d8d8; background: var(--wash); border-radius: 4px; font: 11px/1.25 var(--mono); color: #464646; }
+.tag:hover { background: #e6e6e6; }
+.tag.category-tag { border-color: #2d2d2d; background: #2d2d2d; color: var(--white); }
+.tag.category-tag:hover { background: #454545; }
+.category-tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 14px; }
+.quiet { padding: 5px 9px; background: var(--white); border: 1px solid var(--line); border-radius: 5px; color: #414141; font-size: 12px; white-space: nowrap; }
+.detail h2 { margin: 13px 0 13px; font-size: clamp(29px, 3.6vw, 48px); line-height: 1.08; letter-spacing: -.043em; overflow-wrap: anywhere; }
+.summary { color: #454545; font-size: 16px; line-height: 1.64; }
+.summary p { margin: 0; }
+.section { border-top: 1px solid var(--line); margin-top: 26px; padding-top: 20px; }
+.section h3 { margin: 0 0 12px; font-size: 13px; font-weight: 710; }
+.prose { color: #333; line-height: 1.68; overflow-wrap: anywhere; }
+.prose > :first-child { margin-top: 0; }
+.prose > :last-child { margin-bottom: 0; }
+.prose p, .prose ul, .prose ol { margin: 0 0 12px; }
+.prose ul, .prose ol { padding-left: 22px; }
+.prose li + li { margin-top: 8px; }
+.prose li::marker { color: #6b6b6b; }
+.prose code { font: .88em var(--mono); background: #efefef; padding: 1px 4px; border-radius: 3px; }
+.prose pre { margin: 0 0 14px; padding: 13px; background: var(--wash); border: 1px solid var(--line); overflow: auto; }
+.prose pre code { padding: 0; background: transparent; }
+.diagram { margin: 0 0 14px; }
+.diagram:has(> svg) { padding: 10px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
+.diagram > svg { display: block; max-width: max(100%, 520px); height: auto; margin-inline: auto; filter: grayscale(1); }
+.math-display { margin: 0 0 14px; padding-block: 8px; overflow-x: auto; }
+.math-display math { min-width: max-content; }
+.math-unrendered { font-family: var(--mono); white-space: pre-wrap; }
+.prose blockquote { margin: 0 0 14px; padding: 1px 0 1px 15px; border-left: 2px solid #aaa; }
+.prose h3, .prose h4, .prose h5, .prose h6 { margin: 1.25em 0 .45em; }
+.table-scroll { overflow-x: auto; margin-bottom: 14px; }
+.prose table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.prose td, .prose th { padding: 6px 8px; border: 1px solid var(--line); text-align: left; }
+.prose th { background: var(--wash); }
+.citations { display: grid; gap: 8px; }
+.citation {
+  display: flex; justify-content: space-between; align-items: flex-start; width: 100%;
+  gap: 14px; color: inherit; background: var(--white); border: 1px solid var(--line);
+  border-radius: 6px; padding: 11px 13px; text-decoration: none; text-align: left;
+}
+.citation:hover { background: var(--wash); border-color: #aaa; }
+.citation-title { display: block; font-size: 13px; font-weight: 650; }
+.citation-label { display: block; color: var(--muted); font-size: 12px; margin-top: 3px; }
+.citation-arrow { flex: none; color: #565656; font-size: 14px; }
+.message { margin: 0; padding: 18px 12px 22px 0; color: var(--muted); font-size: 14px; }
+.back { display: none; margin-bottom: 18px; }
+dialog {
+  width: min(860px, calc(100vw - 32px)); max-height: 88dvh; padding: 0; overflow: hidden;
+  border: 1px solid #a9a9a9; border-radius: 9px; color: var(--ink); background: var(--white);
+  box-shadow: 0 22px 62px #0002;
+}
+dialog[open] { display: flex; flex-direction: column; }
+dialog::backdrop { background: #0006; }
+.dialog-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding: 18px 22px 16px; border-bottom: 1px solid var(--line); }
+.dialog-head h2 { font-size: clamp(22px, 3.4vw, 31px); line-height: 1.14; margin: 0; letter-spacing: -.027em; }
+.dialog-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 11px; }
+.dialog-actions a { text-decoration: none; }
+.dialog-content { overflow: auto; padding: 20px 22px 28px; }
+@media (max-width: 850px) {
+  .workspace { grid-template-columns: minmax(228px, 286px) minmax(0, 1fr); }
+  .filter select { width: 146px; }
+  .filter span { display: none; }
+}
+@media (max-width: 680px) {
+  .wrap { padding-inline: 18px; }
+  .intro { padding-top: 25px; padding-bottom: 17px; }
+  .intro p { margin-bottom: 17px; }
+  .controls { flex-wrap: wrap; gap: 8px; }
+  .search-field { flex-basis: 100%; }
+  .mode, .filter { flex: 1; }
+  .mode button { flex: 1; padding-inline: 7px; }
+  .filter { min-width: 0; }
+  .filter select { width: 100%; min-height: 39px; }
+  .workspace { display: block; }
+  .pane { position: static; border-right: 0; }
+  .pane-head { padding-right: 0; }
+  .results { height: auto; min-height: 0; overflow: visible; }
+  .detail { display: none; padding: 19px 0 35px; }
+  .mobile-reader .detail, .back { display: block; }
+  .mobile-reader .pane { display: none; }
+  .detail h2 { margin-top: 15px; }
+  .dialog-head, .dialog-content { padding-inline: 16px; }
+}
+</style>
+</head>
+<body>
+<header class="mast">
+  <div class="wrap mast-inner">
+    <div class="wordmark"><span class="mark" aria-hidden="true"></span> LLM Development Reference</div>
+    <div id="catalog-count"></div>
+  </div>
+</header>
+<section class="intro" aria-labelledby="page-title">
+  <div class="wrap">
+    <h1 id="page-title">LLM Techniques</h1>
+    <p>Find implementation details, evaluation results, and the reports behind them.</p>
+    <form class="controls" id="search-form" role="search">
+      <label class="search-field"><span class="lens" aria-hidden="true"></span>
+        <input type="text" id="query" placeholder="Search techniques…" aria-label="Search techniques" autocomplete="off" maxlength="1000">
+        <button id="clear" class="clear" type="button" aria-label="Clear search" hidden>×</button>
+      </label>
+      <div class="mode" role="group" aria-label="Search mode">
+        <button type="button" data-mode="keyword" aria-pressed="true" title="Search the words in titles and technique notes">Keyword</button>
+        <button type="button" data-mode="semantic" aria-pressed="false" title="Search by meaning using the local embedding model">Semantic</button>
+      </div>
+      <label class="filter"><span>Source</span><select id="source" aria-label="Filter by source"><option value="">All sources</option></select></label>
+      <label class="filter" id="category-filter" hidden><span>Category</span><select id="category" aria-label="Filter by category"><option value="">All categories</option></select></label>
+    </form>
+  </div>
+</section>
+<main id="workspace" class="wrap workspace">
+  <section class="pane" aria-label="Technique results">
+    <div class="pane-head">
+      <span id="results-label" role="status">Loading techniques…</span>
+      <select class="sort" id="sort" aria-label="Sort techniques" hidden>
+        <option value="relevance">Relevance</option>
+        <option value="title">Title A–Z</option>
+      </select>
+    </div>
+    <div class="results" id="results"></div>
+  </section>
+  <section class="detail" aria-label="Technique details">
+    <button type="button" class="quiet back" id="back">← Back to results</button>
+    <article class="reader" id="detail"><p class="message">Loading technique…</p></article>
+  </section>
+</main>
+<dialog id="report-dialog" aria-labelledby="report-title">
+  <div class="dialog-head">
+    <div>
+      <h2 id="report-title">Source report</h2>
+      <div class="dialog-actions">
+        <button class="quiet" type="button" id="full-report" hidden>Full report</button>
+        <a class="quiet" id="open-pdf" target="_blank" rel="noopener noreferrer" hidden>Open PDF ↗</a>
+      </div>
+    </div>
+    <button class="quiet" type="button" id="close-report" autofocus>Close</button>
+  </div>
+  <div class="dialog-content prose" id="report-body"></div>
+</dialog>
+<script>
+"use strict";
+const get = id => document.getElementById(id);
+const el = (tag, className, text) => {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+};
+
+async function api(url, signal) {
+  const response = await fetch(url, { signal });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "Request failed.");
+  return data;
+}
+
+function safeWebUrl(target) {
+  try {
+    const url = new URL(target);
+    if (["http:", "https:"].includes(url.protocol)) return url.href;
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function mathNode(source, original, display = false) {
+  const node = el(display ? "div" : "span", display ? "math-display" : "", original);
+  node.dataset.tex = source;
+  return node;
+}
+
+function inline(parent, value) {
+  const tokens = /(?<ticks>\x60+)(?<code>[^ \n\x60][^\n]*?)\k<ticks>(?!\x60)|(?<![\\$])\$(?![\s$])(?<dollarMath>(?:\\.|[^\\$\n])+?)(?<!\s)\$(?![$\d])|(?<!\\)\\\((?<parenMath>.+?)\\\)|\*\*(?<strong>[^*\n]+)\*\*|\*(?<em>[^*\n]+)\*|\[(?<label>[^\]\n]+)\]\((?<url>https?:\/\/[^)\s]+)\)/g;
+  let offset = 0;
+  for (const match of value.matchAll(tokens)) {
+    parent.append(value.slice(offset, match.index));
+    const { code, dollarMath, parenMath, strong, em, label, url } = match.groups;
+    if (code) {
+      parent.append(el("code", "", code));
+    } else if (dollarMath || parenMath) {
+      parent.append(mathNode(dollarMath || parenMath, match[0]));
+    } else if (strong || em) {
+      const formatted = el(strong ? "strong" : "em");
+      inline(formatted, strong || em);
+      parent.append(formatted);
+    } else {
+      const href = safeWebUrl(url);
+      if (href) {
+        const link = el("a", "", label);
+        link.href = href;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        parent.append(link);
+      } else {
+        parent.append(match[0]);
+      }
+    }
+    offset = match.index + match[0].length;
+  }
+  parent.append(value.slice(offset));
+}
+
+const listMarker = /^\s*([-+*]|\d+[.)])\s+(.+)/;
+const headingMarker = /^(#{1,6})\s+(.+)/;
+const fenceMarker = /^ {0,3}(\x60{3,}|~{3,})[ \t]*([^\s\x60~]*)/;
+const tableRule = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/;
+const displayMathMarker = /^\s*(\$\$|\\\[)/;
+
+function readDisplayMath(lines, index) {
+  const marker = lines[index].match(displayMathMarker);
+  if (!marker) return null;
+  const close = marker[1] === "$$" ? /(?<!\\)\$\$/ : /(?<!\\)\\\]/;
+  const expression = [];
+  for (let end = index; end < lines.length; end++) {
+    const line = end === index ? lines[end].slice(marker[0].length) : lines[end];
+    const closing = line.match(close);
+    if (closing) {
+      expression.push(line.slice(0, closing.index));
+      const tex = expression.join("\n").trim();
+      if (tex) {
+        return { end, tex, original: marker[1] + tex + closing[0], tail: line.slice(closing.index + closing[0].length).trim() };
+      }
+      return null;
+    }
+    if (end > index && (headingMarker.test(line) || fenceMarker.test(line) || displayMathMarker.test(line))) break;
+    expression.push(line);
+  }
+  return null;
+}
+
+function renderMarkdown(target, value) {
+  const lines = value.split(/\r?\n/);
+  const fragment = document.createDocumentFragment();
+  const startsBlock = line => !line.trim() || headingMarker.test(line) || listMarker.test(line)
+    || fenceMarker.test(line) || displayMathMarker.test(line) || line.startsWith(">");
+
+  for (let i = 0; i < lines.length;) {
+    const line = lines[i++];
+    if (!line.trim()) continue;
+    const fence = line.match(fenceMarker);
+    const heading = line.match(headingMarker);
+    const marker = line.match(listMarker);
+    const displayMath = readDisplayMath(lines, i - 1);
+    if (fence) {
+      const code = [];
+      while (i < lines.length && !lines[i].trimStart().startsWith(fence[1])) code.push(lines[i++]);
+      if (i < lines.length) i++;
+      const pre = el("pre");
+      pre.append(el("code", "", code.join("\n")));
+      if (fence[2].toLowerCase() === "mermaid") {
+        const diagram = el("figure", "diagram");
+        diagram.append(pre);
+        fragment.append(diagram);
+      } else {
+        fragment.append(pre);
+      }
+    } else if (displayMath) {
+      i = displayMath.end + 1;
+      fragment.append(mathNode(displayMath.tex, displayMath.original, true));
+      if (displayMath.tail) {
+        const paragraph = el("p");
+        inline(paragraph, displayMath.tail);
+        fragment.append(paragraph);
+      }
+    } else if (heading) {
+      const title = el("h" + Math.min(6, heading[1].length + 1));
+      inline(title, heading[2]);
+      fragment.append(title);
+    } else if (line.includes("|") && i < lines.length && tableRule.test(lines[i])) {
+      i++;
+      const table = el("table");
+      const cell = (row, tag) => {
+        const tr = el("tr");
+        for (const text of row.trim().replace(/^\||\|$/g, "").split("|")) {
+          const td = el(tag);
+          inline(td, text.trim());
+          tr.append(td);
+        }
+        return tr;
+      };
+      const head = el("thead");
+      head.append(cell(line, "th"));
+      const body = el("tbody");
+      while (i < lines.length && lines[i].trim().startsWith("|")) body.append(cell(lines[i++], "td"));
+      table.append(head, body);
+      const scroll = el("div", "table-scroll");
+      scroll.append(table);
+      fragment.append(scroll);
+    } else if (marker) {
+      const ordered = /^\d/.test(marker[1]);
+      const list = el(ordered ? "ol" : "ul");
+      if (ordered) list.start = parseInt(marker[1], 10);
+      let item = marker;
+      while (item) {
+        const li = el("li");
+        let text = item[2];
+        while (i < lines.length && /^\s+\S/.test(lines[i]) && !startsBlock(lines[i])) {
+          text += " " + lines[i++].trim();
+        }
+        inline(li, text);
+        list.append(li);
+        item = i < lines.length ? lines[i].match(listMarker) : null;
+        if (item && /^\d/.test(item[1]) === ordered) i++;
+        else item = null;
+      }
+      fragment.append(list);
+    } else if (line.startsWith(">")) {
+      const quote = el("blockquote");
+      const quoted = [line];
+      while (i < lines.length && lines[i].startsWith(">")) quoted.push(lines[i++]);
+      renderMarkdown(quote, quoted.map(row => row.replace(/^>\s?/, "")).join("\n"));
+      fragment.append(quote);
+    } else {
+      const paragraph = el("p");
+      const text = [line];
+      while (i < lines.length && !startsBlock(lines[i])
+          && !(lines[i].includes("|") && i + 1 < lines.length && tableRule.test(lines[i + 1]))) {
+        text.push(lines[i++]);
+      }
+      inline(paragraph, text.join(" "));
+      fragment.append(paragraph);
+    }
+  }
+  target.replaceChildren(fragment);
+}
+
+const initial = new URLSearchParams(location.search);
+const state = {
+  mode: initial.get("mode") === "semantic" ? "semantic" : "keyword",
+  slug: initial.get("technique") || "",
+  pinned: Boolean(initial.get("technique")),
+  items: [],
+  listRequest: null,
+  detailRequest: null,
+  reportRequest: null,
+  detailSlug: null,
+  listTimer: null,
+};
+const query = get("query");
+const source = get("source");
+const category = get("category");
+const categoryFilter = get("category-filter");
+const sort = get("sort");
+const results = get("results");
+const detail = get("detail");
+const workspace = get("workspace");
+const dialog = get("report-dialog");
+
+query.value = (initial.get("q") || "").slice(0, 1000);
+sort.value = initial.get("sort") === "title" ? "title" : "relevance";
+if (state.slug) workspace.classList.add("mobile-reader");
+
+function syncUrl() {
+  const params = new URLSearchParams();
+  if (query.value.trim()) params.set("q", query.value.trim());
+  if (source.value) params.set("source", source.value);
+  if (category.value) params.set("category", category.value);
+  if (state.mode !== "keyword") params.set("mode", state.mode);
+  if (sort.value !== "relevance") params.set("sort", sort.value);
+  if (state.pinned && state.slug) params.set("technique", state.slug);
+  const search = params.toString();
+  history.replaceState(null, "", search ? "/?" + search : "/");
+}
+
+function setMode(mode) {
+  state.mode = mode;
+  for (const button of document.querySelectorAll("[data-mode]")) {
+    button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
+  }
+  query.placeholder = mode === "semantic" ? "Describe a technique or problem…" : "Search techniques…";
+}
+
+function requestList(delay = 0) {
+  clearTimeout(state.listTimer);
+  state.listRequest?.abort();
+  state.listTimer = setTimeout(loadList, delay);
+}
+
+async function loadList() {
+  const controller = new AbortController();
+  state.listRequest = controller;
+  const term = query.value.trim();
+  sort.hidden = !term;
+  const params = new URLSearchParams({ q: term, source: source.value, category: category.value, mode: state.mode, sort: sort.value });
+  get("results-label").textContent = term && state.mode === "semantic" ? "Searching by meaning…" : "Loading techniques…";
+  results.setAttribute("aria-busy", "true");
+  try {
+    const { items, count } = await api("/api/techniques?" + params, controller.signal);
+    if (controller.signal.aborted) return;
+    state.items = items;
+    const noun = term && state.mode === "keyword" ? "match" : "technique";
+    get("results-label").textContent = count + " " + noun + (count === 1 ? "" : noun === "match" ? "es" : "s");
+    if (!items.some(item => item.slug === state.slug)) {
+      state.slug = items[0]?.slug || "";
+      state.pinned = false;
+      workspace.classList.remove("mobile-reader");
+    }
+    drawList();
+    results.scrollTop = 0;
+    const active = results.querySelector('[aria-current="true"]');
+    if (active && active.offsetTop - results.offsetTop > results.clientHeight) {
+      active.scrollIntoView({ block: "nearest" });
+    }
+    selectTechnique(state.slug);
+  } catch (error) {
+    if (controller.signal.aborted) return;
+    get("results-label").textContent = "Search unavailable";
+    results.replaceChildren(el("p", "message", error.message));
+  } finally {
+    if (state.listRequest === controller) results.removeAttribute("aria-busy");
+  }
+}
+
+function drawList() {
+  const fragment = document.createDocumentFragment();
+  for (const item of state.items) {
+    const button = el("button", "result");
+    button.type = "button";
+    button.dataset.slug = item.slug;
+    button.setAttribute("aria-current", String(item.slug === state.slug));
+    button.append(
+      el("span", "result-title", item.title),
+      el("span", "result-summary", item.summary.replace(/\x60/g, "")),
+    );
+    if (item.categories?.length) {
+      button.append(el("span", "result-categories", item.categories.map(entry => entry.name).join("  ·  ")));
+    }
+    button.append(el("span", "result-sources", item.source_keys.join("  ·  ")));
+    fragment.append(button);
+  }
+  if (!state.items.length) fragment.append(el("p", "message", "No techniques match. Try another search, source, or category."));
+  results.replaceChildren(fragment);
+}
+
+async function selectTechnique(slug) {
+  state.slug = slug;
+  syncUrl();
+  for (const button of results.querySelectorAll(".result")) {
+    button.setAttribute("aria-current", String(button.dataset.slug === slug));
+  }
+  if (slug && state.detailSlug === slug) return;
+  state.detailRequest?.abort();
+  state.detailSlug = null;
+  if (!slug) {
+    detail.replaceChildren(el("p", "message", "Choose a matching technique to read its details."));
+    return;
+  }
+  const controller = new AbortController();
+  state.detailRequest = controller;
+  detail.replaceChildren(el("p", "message", "Loading technique…"));
+  try {
+    const data = await api("/api/technique?" + new URLSearchParams({ slug }), controller.signal);
+    if (controller.signal.aborted) return;
+    drawDetail(data);
+    state.detailSlug = slug;
+    if (workspace.classList.contains("mobile-reader") && matchMedia("(max-width: 680px)").matches) {
+      get("back").focus({ preventScroll: true });
+    }
+  } catch (error) {
+    if (!controller.signal.aborted) detail.replaceChildren(el("p", "message", error.message));
+  }
+}
+
+function drawDetail(data) {
+  const bar = el("div", "detail-bar");
+  const tags = el("div", "source-tags");
+  tags.setAttribute("aria-label", "Filter by a cited source");
+  for (const key of new Set(data.sources.map(citation => citation.source_key))) {
+    const tag = el("button", "tag", key);
+    tag.type = "button";
+    tag.title = "Filter to " + key;
+    tag.addEventListener("click", () => {
+      source.value = key;
+      filtersChanged();
+    });
+    tags.append(tag);
+  }
+  const copy = el("button", "quiet", "Copy link");
+  copy.type = "button";
+  copy.addEventListener("click", async () => {
+    try {
+      const url = new URL(location.href);
+      url.searchParams.set("technique", data.slug);
+      await navigator.clipboard.writeText(url.href);
+      copy.textContent = "Copied";
+      setTimeout(() => { copy.textContent = "Copy link"; }, 1600);
+    } catch {
+      copy.textContent = "Copy the address above";
+    }
+  });
+  if (!navigator.clipboard) copy.hidden = true;
+  bar.append(tags, copy);
+
+  const categoryTags = el("div", "category-tags");
+  categoryTags.setAttribute("aria-label", "Filter by category");
+  for (const entry of data.categories || []) {
+    const tag = el("button", "tag category-tag", entry.name);
+    tag.type = "button";
+    tag.title = "Filter to " + entry.name;
+    tag.addEventListener("click", () => {
+      category.value = entry.slug;
+      filtersChanged();
+    });
+    categoryTags.append(tag);
+  }
+  categoryTags.hidden = !categoryTags.childElementCount;
+
+  const summary = el("div", "summary");
+  renderMarkdown(summary, data.summary);
+  const implementation = el("section", "section");
+  const notes = el("div", "prose");
+  renderMarkdown(notes, data.detail);
+  implementation.append(el("h3", "", "Implementation and evidence"), notes);
+
+  const citations = el("section", "section");
+  const links = el("div", "citations");
+  for (const citation of data.sources) {
+    if (citation.format === "markdown") {
+      const button = citationLink("button", citation);
+      button.type = "button";
+      const landingPage = citation.references.find(ref => ref.kind === "page")?.start;
+      button.addEventListener("click", () => openReport(citation.reader_url, citation.source_title, landingPage));
+      links.append(button);
+    } else {
+      const href = citation.format === "pdf" ? citation.reader_url : safeWebUrl(citation.target);
+      if (!href) continue;
+      const link = citationLink("a", citation);
+      link.href = href;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      links.append(link);
+    }
+  }
+  citations.append(el("h3", "", "Citations"), links);
+  citations.hidden = !links.childElementCount;
+  detail.replaceChildren(bar, el("h2", "", data.title), categoryTags, summary, implementation, citations);
+}
+
+function citationLink(tag, citation) {
+  const node = el(tag, "citation");
+  const label = el("span");
+  label.append(el("span", "citation-title", citation.source_title), el("span", "citation-label", citation.label));
+  const arrow = el("span", "citation-arrow", "↗");
+  arrow.setAttribute("aria-hidden", "true");
+  node.append(label, arrow);
+  return node;
+}
+
+let diagramEngine;
+let diagramId = 0;
+
+function loadMermaid() {
+  if (!diagramEngine) {
+    diagramEngine = new Promise((resolve, reject) => {
+      const script = el("script");
+      script.src = "/api/mermaid.js";
+      script.addEventListener("load", () => {
+        const engine = window.mermaid;
+        if (!engine) {
+          reject(new Error("Mermaid failed to load."));
+          return;
+        }
+        try {
+          engine.initialize({
+            startOnLoad: false,
+            securityLevel: "strict",
+            suppressErrorRendering: true,
+            theme: "neutral",
+            htmlLabels: false,
+            fontFamily: getComputedStyle(document.body).fontFamily,
+            flowchart: { useMaxWidth: false },
+            sequence: { useMaxWidth: false },
+          });
+          resolve(engine);
+        } catch (error) {
+          reject(error);
+        }
+      }, { once: true });
+      script.addEventListener("error", () => reject(new Error("Mermaid failed to load.")), { once: true });
+      document.head.append(script);
+    }).catch(error => {
+      diagramEngine = undefined;
+      throw error;
+    });
+  }
+  return diagramEngine;
+}
+
+async function renderDiagrams(body, signal) {
+  const diagrams = [...body.querySelectorAll(".diagram")];
+  if (!diagrams.length) return;
+  for (const diagram of diagrams) {
+    if (signal.aborted) return;
+    const source = diagram.querySelector("code").textContent;
+    try {
+      const engine = await loadMermaid();
+      if (signal.aborted) return;
+      const { svg } = await engine.render("report-diagram-" + ++diagramId, source);
+      if (signal.aborted) return;
+      // Mermaid sanitizes SVG output in strict mode.
+      diagram.innerHTML = svg;
+      if (diagram.scrollWidth > diagram.clientWidth) {
+        diagram.tabIndex = 0;
+        diagram.setAttribute("aria-label", "Scrollable Mermaid diagram");
+      }
+    } catch {
+      if (signal.aborted) return;
+      diagram.prepend(el("figcaption", "message", "This diagram could not be rendered. Mermaid source is shown below."));
+    }
+  }
+}
+
+let mathEngine;
+
+async function renderMath(body, signal) {
+  const expressions = body.querySelectorAll("[data-tex]");
+  if (!expressions.length) return;
+  mathEngine ??= new Promise((resolve, reject) => {
+    const script = el("script");
+    script.src = "/api/katex.js";
+    script.addEventListener("load", () => {
+      if (window.katex) resolve(window.katex);
+      else reject(new Error("KaTeX failed to load."));
+    }, { once: true });
+    script.addEventListener("error", () => reject(new Error("KaTeX failed to load.")), { once: true });
+    document.head.append(script);
+  });
+  let engine;
+  try {
+    engine = await mathEngine;
+  } catch {
+    mathEngine = undefined;
+    return;
+  }
+  if (signal.aborted) return;
+  for (const node of expressions) {
+    const displayMode = node.classList.contains("math-display");
+    const original = node.textContent;
+    try {
+      engine.render(node.dataset.tex, node, {
+        displayMode, output: "mathml", trust: false, strict: false,
+      });
+      if (displayMode && node.scrollWidth > node.clientWidth) {
+        node.tabIndex = 0;
+        node.setAttribute("aria-label", "Scrollable equation");
+      }
+    } catch {
+      node.textContent = original;
+      node.classList.add("math-unrendered");
+      node.title = "Unrendered LaTeX";
+    }
+  }
+}
+
+async function openReport(url, title, page) {
+  state.reportRequest?.abort();
+  const controller = new AbortController();
+  state.reportRequest = controller;
+  get("report-title").textContent = title;
+  const body = get("report-body");
+  const full = get("full-report");
+  const pdf = get("open-pdf");
+  full.hidden = pdf.hidden = true;
+  body.replaceChildren(el("p", "message", "Loading report…"));
+  if (!dialog.open) dialog.showModal();
+  try {
+    const data = await api(url, controller.signal);
+    if (controller.signal.aborted) return;
+    const markdown = data.markdown;
+    renderMarkdown(body, markdown);
+    if (!data.section_found) {
+      body.prepend(el("p", "message", "This heading could not be located. The full report is shown."));
+    }
+    if (data.pdf_url) {
+      pdf.href = data.pdf_url + (page ? "#page=" + page : "");
+      pdf.hidden = false;
+    }
+    const sectionRequested = new URL(url, location.href).searchParams.get("anchor");
+    if (sectionRequested && data.section_found) {
+      full.hidden = false;
+      full.onclick = () => openReport(data.full_url, title);
+    }
+    body.scrollTop = 0;
+    await Promise.all([
+      renderMath(body, controller.signal),
+      renderDiagrams(body, controller.signal),
+    ]);
+  } catch (error) {
+    if (!controller.signal.aborted) body.replaceChildren(el("p", "message", error.message));
+  }
+}
+
+function filtersChanged(delay = 0) {
+  workspace.classList.remove("mobile-reader");
+  state.pinned = false;
+  get("clear").hidden = !query.value;
+  requestList(delay);
+}
+
+query.addEventListener("input", () => filtersChanged(state.mode === "semantic" ? 380 : 160));
+get("search-form").addEventListener("submit", event => { event.preventDefault(); filtersChanged(); });
+get("clear").addEventListener("click", () => { query.value = ""; query.focus(); filtersChanged(); });
+source.addEventListener("change", () => filtersChanged());
+category.addEventListener("change", () => filtersChanged());
+sort.addEventListener("change", () => filtersChanged());
+for (const button of document.querySelectorAll("[data-mode]")) {
+  button.addEventListener("click", () => {
+    setMode(button.dataset.mode);
+    filtersChanged();
+  });
+}
+results.addEventListener("click", event => {
+  const row = event.target.closest(".result");
+  if (!row) return;
+  state.pinned = true;
+  workspace.classList.add("mobile-reader");
+  if (matchMedia("(max-width: 680px)").matches) {
+    workspace.scrollIntoView({ block: "start" });
+    get("back").focus({ preventScroll: true });
+  }
+  selectTechnique(row.dataset.slug);
+});
+get("back").addEventListener("click", () => {
+  workspace.classList.remove("mobile-reader");
+  state.pinned = false;
+  syncUrl();
+  results.querySelector('[aria-current="true"]')?.focus();
+});
+get("close-report").addEventListener("click", () => dialog.close());
+dialog.addEventListener("close", () => state.reportRequest?.abort());
+document.addEventListener("keydown", event => {
+  if (event.key === "/" && !dialog.open && !event.ctrlKey && !event.metaKey && !event.altKey
+      && !event.target.closest("input, textarea, select, [contenteditable]")) {
+    event.preventDefault();
+    query.focus();
+  }
+});
+
+async function start() {
+  try {
+    const catalog = await api("/api/catalog");
+    const categoryCount = catalog.categories?.length || 0;
+    const categoryLabel = categoryCount === 1 ? "category" : "categories";
+    get("catalog-count").textContent = catalog.total + " techniques · " + catalog.sources.length + " sources"
+      + (categoryCount ? " · " + categoryCount + " " + categoryLabel : "");
+    for (const item of catalog.sources) {
+      const option = el("option", "", item.title.split(":")[0] + " (" + item.count + ")");
+      option.value = item.source_key;
+      option.title = item.title;
+      source.append(option);
+    }
+    source.value = initial.get("source") || "";
+    if (source.selectedIndex === -1) source.value = "";
+    for (const item of catalog.categories || []) {
+      const option = el("option", "", item.name + " (" + item.count + ")");
+      option.value = item.slug;
+      option.title = item.name;
+      category.append(option);
+    }
+    category.value = initial.get("category") || "";
+    if (category.selectedIndex === -1) category.value = "";
+    categoryFilter.hidden = !categoryCount;
+    const semanticButton = document.querySelector('[data-mode="semantic"]');
+    semanticButton.disabled = !catalog.semantic;
+    if (!catalog.semantic) semanticButton.title = "The local embedding model or its Python dependencies are unavailable.";
+    setMode(catalog.semantic ? state.mode : "keyword");
+    get("clear").hidden = !query.value;
+    requestList();
+  } catch (error) {
+    get("results-label").textContent = "Reference unavailable";
+    detail.replaceChildren(el("p", "message", error.message));
+    results.replaceChildren(el("p", "message", error.message));
+  }
+}
+
+start();
+</script>
+</body>
+</html>
