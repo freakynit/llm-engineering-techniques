@@ -1,6 +1,10 @@
 # Techniques database schema
 
-`techniques.sqlite3` uses schema version 3 (`PRAGMA user_version = 3`): the version 2 tables documented below plus the planning tables in [Planning schema v3](#planning-schema-v3-additive-pragma-user_version--3). It stores technique text, embeddings, source citations, and category assignments. Report citations link to Markdown sections in `source-1/`, `source-2/`, `source-2.5/`, `source-3/`, `source-4/`, and `source-5/` (plus the `source-6/` PDF and web URLs for later sources) using project-relative paths. The companion PDFs are available in those folders for reading and page lookup. Use SQLite with FTS5 and JSON support. The category vocabulary and assignment rules are defined in `AGENTS.md`.
+`techniques.sqlite3` uses schema version 3 (`PRAGMA user_version = 3`): the version 2 tables documented below plus the planning tables in [Planning schema v3](#planning-schema-v3-additive-pragma-user_version--3). It stores technique text, embeddings, source citations, and category assignments. Report citations link to Markdown sections in `source-1/`, `source-2/`, `source-2.5/`, `source-3/`, `source-4/`, and `source-5/` (plus the `source-6/` through `source-11/` PDFs and web URLs for later sources) using project-relative paths. The companion PDFs are available in those folders for reading and page lookup. Use SQLite with FTS5 and JSON support. The category vocabulary and assignment rules are defined in `AGENTS.md`.
+
+The catalog contains 245 techniques, 754 citations across 246 resources, and 335 relationship edges. The 53 citations to [Seppia at 21a81fd](https://github.com/sfumato-ai/seppia/tree/21a81fd80afcd753911ef3d6288c83e8aa9ed01f) use GitHub file URLs with line ranges in `anchor`, including the Markdown measurements in `docs/ceilings.md` and `docs/sealkv.md`.
+
+The Qwen4-35B-A3B and Inkling-2-Mini entries cite [Tenyak](https://github.com/shantanugoel/tenyak/tree/a308cd0ec24b2295ef65eca9300f8b561b6c096f), [llama.cpp](https://github.com/ggml-org/llama.cpp/pull/34412) and [mlx-serve](https://github.com/ddalcu/mlx-serve/tree/a5819e2b7cf397242709fbaa5326977a97357c57). Code citations pin commits and line ranges. Benchmark results published only in pull requests link to their descriptions or comments.
 
 ## Tables and columns
 
@@ -83,7 +87,7 @@ One row per technique-category assignment. A technique should have one to five c
 
 The `CHECK` constraint on `ordinal` limits it to 1 through 5. The `technique_categories_max_five` and `technique_categories_max_five_update` triggers reject a sixth assignment and reject moving an assignment into a technique that already has five categories. The `technique_categories_by_category` index covers `(category_id, technique_id)`. The primary key covers lookup by technique. The triggers enforce the upper bound; the database does not require a minimum, so a categorization pass must ensure every technique has at least one category.
 
-Category rows are not derived from `techniques.md`. `search_techniques.py build` recreates a version 2 database from scratch, so a rebuild replaces the database file and drops every category assignment *and* all schema-v3 planning tables, guidance, groups, stages, and relationships. After any rebuild, reapply category assignments and re-run `planning_migrate.py apply` followed by `planning_migrate.py export`, or extend `build` to carry both over.
+Category rows and schema-v3 planning tables live directly in `techniques.sqlite3`. Do not run `search_techniques.py build` on an existing v3 database—it recreates a version 2 database from scratch and drops every category assignment and all v3 planning tables. Always apply targeted transactional updates directly to `techniques.sqlite3`.
 
 ### `metadata`
 
@@ -259,10 +263,6 @@ migration). New tables, all FK-enforced on write connections:
 - `planning_meta(key,value)` — `mapping_version=1`, `schema_version=3`.
 
 Indexes: `technique_groups_by_group`, `technique_stages_by_stage`, `rel_from`, `rel_to`.
-Backup before migration: `backups/pre-v3.sqlite3` (git-ignored). Rollback restores it and
-preserves all pre-existing data; rehearsed on a copy including re-apply and idempotent rerun.
-Export `technique_map.json` is generated deterministically (`sort_keys`, sorted queries,
-embeddings omitted; sha256 printed by `planning_migrate.py export`).
 
 Sample queries:
 

@@ -35,23 +35,18 @@ You are a senior LLM inference and GPU systems engineer. Your goal is to analyze
 3. Read `AGENTS.md` and `SCHEMA.md` in `/Users/nitinbansal/dev/gitlab/llms/llm-engineering-techniques`.
 4. Build a `starting_point: "serving_only"` (or `"checkpoint_adaptation"` if weight/KV/draft conversion is allowed) JSON spec reflecting the audited model, hardware, and measured bottlenecks (`measured_bottlenecks`, `profile_available: true`, `priority`, `context_length_tokens`, `max_generation_tokens`, `target_precision`, `quantization_allowed`, `offload_allowed`, `speculative_decoding`), and run `planner.plan(spec, catalog)` via Python.
 5. Check feasibility and blockers immediately (especially resident weight memory lower bounds — remember MoE active parameters never reduce resident weight memory unless offloaded/quantized/sharded).
-6. Query the catalog beyond the initial plan using `search_techniques.py` (BM25 + semantic) and SQL across the serving-relevant decision groups:
-   - `serving-state-topology` (KV paging, prefix caching, prefill/decode disaggregation, scheduling, TP/EP serving topology, host/SSD KV tiering)
-   - `kernels-compiler-bottlenecks` (fused/megakernels, CUDA graphs, compilation, small-batch TP projections, deterministic decode)
-   - `precision-lowbit` (sensitivity-guided PTQ, FP8/FP4/NVFP4 weights & KV cache, post-RoPE KV quant, precision parity)
-   - `speculative-decoding` (MTP/drafting, confidence-scheduled verification, state rollback/replay)
-   - `evaluation-quality-transfer-cost` (quality/correctness validation gates)
+6. Query the catalog beyond the initial plan using `search_techniques.py` (BM25 + semantic) and SQL over `techniques.sqlite3` (`decision_groups`, `categories`, `lifecycle_stages`) driven by your measured bottlenecks and workload profile—explore broadly rather than assuming a fixed set of optimizations upfront.
 7. For every candidate technique:
    - Inspect its `planning_guidance` (`mechanism`, `inputs`, `implementation`, `costs`, `failure_modes`, `sensitivity`, `diagnostics`, `fallback`) and relationship edges (`requires`, `validates`, `complements`, `alternative_to`).
-   - Read the cited section/page in `source-*/` to get exact algorithmic details.
-   - Use web search/fetch to check current upstream support, hardware-specific kernels (FlashAttention/FlashInfer/CUTLASS/Triton/vLLM/SGLang), and known bugs or compatibility constraints for the target repo's exact stack and GPU.
+   - Read the cited section/page in `source-*/` (or cited web source) to get exact algorithmic details.
+   - Use web search/fetch to check current upstream support, hardware-specific kernels, and known bugs or compatibility constraints for the target repo's exact stack and GPU.
 
 ### Phase 3: Prioritized Implementation & A/B Verification
 8. Rank candidate optimizations by **(expected bottleneck impact) × (implementation feasibility) / (quality risk)** and execute **one isolated change at a time** (respecting `requires` and `precedes` order):
    - Verify correctness and quality parity against the baseline eval/reference set after every change (especially for quantization, KV compression, fused kernels, and speculative state restoration).
    - Re-profile TTFT, TPOT, throughput, tail latency (p50/p95/p99), and peak VRAM under the exact target workload shapes.
    - Keep only changes that demonstrably improve the target metric within the quality floor; revert and log anything that regresses or yields negligible gain.
-   - Respect `checkpoint-conversion-path` if any optimization requires modifying checkpoint architecture/weights (e.g., sparse conversion or draft head training) — flag it separately from drop-in serving optimizations.
+   - Respect `checkpoint-conversion-path` if any optimization requires modifying checkpoint architecture/weights — flag it separately from drop-in serving optimizations.
 
 ### Deliverable
 9. Provide:

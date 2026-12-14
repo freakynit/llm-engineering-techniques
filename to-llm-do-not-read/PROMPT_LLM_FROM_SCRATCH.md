@@ -35,9 +35,9 @@ You are an autonomous LLM systems and ML research engineer. Your goal is to desi
 
 ### Phase 2: Architecture & Experiment Plan (Baseline First)
 5. Follow the catalog's lifecycle stages and `parallel_level` / topological ordering strictly:
-   - **Evaluation spine first:** Set up reproducible held-out evaluation (e.g., held-out bits-per-byte + task benchmarks) and reserve a final holdout split *before* tuning anything.
+   - **Evaluation spine first:** Set up reproducible held-out evaluation and task benchmarks and reserve a final holdout split *before* tuning anything.
    - **Matched baseline first:** Implement a clean, minimal baseline model and training loop before adding advanced techniques.
-   - **Short, high-leverage ablation ladder:** Group candidate techniques by decision group (`attention-position-longrange`, `backbone-moe-stability`, `optimization-gradients`, `precision-lowbit`, `distributed-training-recovery`, `pretraining-data-curriculum`, post-training, and serving). Only stack a technique if it beats the matched baseline on quality-per-FLOP, quality-per-dollar, or memory/throughput without violating stability/quality floors.
+   - **Short, high-leverage ablation ladder:** Organize candidate techniques by the catalog's decision groups (discovered from `techniques.sqlite3` / `AGENTS.md`) based on your spec and measured bottlenecks. Only stack a technique if it beats the matched baseline on quality-per-FLOP, quality-per-dollar, or memory/throughput without violating stability/quality floors.
 
 ### Phase 3: Iterative Build, Profile, Verify, and Scale
 6. For each technique you adopt:

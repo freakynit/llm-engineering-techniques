@@ -4,13 +4,12 @@ This repository is a local, deterministic planning system and searchable catalog
 
 ## Workspace map
 
-- `techniques.sqlite3` — 219 techniques with full detail, 768-d L2-normalized embeddings, 630 citations, 10 categories, 15 decision groups, 11 lifecycle stages, per-technique planning guidance, 273 relationship edges, and 3 explicit external requirements.
+- `techniques.sqlite3` — 245 techniques with full detail, 768-d L2-normalized embeddings, 754 citations across 246 resources, 10 categories, 15 decision groups, 11 lifecycle stages, per-technique planning guidance, 335 relationship edges, and 3 explicit external requirements.
 - `SCHEMA.md` — SQLite schema (v2 + v3), SQL query recipes, and transactional update rules.
 - `planner.py` — offline planning engine (`load_catalog`, `normalize_spec`, `plan`); usable directly in Python or via HTTP.
 - `search_techniques.py` — CLI keyword (BM25/FTS5) and local CPU semantic search.
 - `server.py` — local web UI (`http://127.0.0.1:8000`) and read-only JSON/planning HTTP API.
-- `planning_migrate.py` + `planning_data/` — schema-v3 migration, backup/rollback, validation, and deterministic `technique_map.json` export.
-- `source-*/` — cited LLM technical reports (Markdown and/or PDF).
+- `source-*/` — cited LLM technical reports (Markdown and/or PDF). Web sources include [Seppia at 21a81fd](https://github.com/sfumato-ai/seppia/tree/21a81fd80afcd753911ef3d6288c83e8aa9ed01f), cited by commit-pinned file and line range. The Qwen4-35B-A3B and Inkling-2-Mini entries cite [Tenyak](https://github.com/shantanugoel/tenyak/tree/a308cd0ec24b2295ef65eca9300f8b561b6c096f), [llama.cpp](https://github.com/ggml-org/llama.cpp/pull/34412) and [mlx-serve](https://github.com/ddalcu/mlx-serve/tree/a5819e2b7cf397242709fbaa5326977a97357c57). Code citations pin commits and line ranges. Benchmark results published only in pull requests link to their descriptions or comments.
 - `tests/fixtures/` & `tests/test_planning.py` — example specs (dense scratch, long-context MoE, checkpoint post-training, infeasible serving, underspecified, edge cases) and end-to-end checks.
 
 ## Using the catalog as a planner
@@ -146,7 +145,7 @@ define-workload -> baseline-evaluation-setup -> feasibility-exploration
 
 Always open write connections with `PRAGMA foreign_keys = ON` and follow the transaction/embedding/integrity rules in [`SCHEMA.md`](SCHEMA.md).
 
-> **Rebuild warning:** `search_techniques.py build` recreates a schema-v2 DB from scratch and wipes all category assignments and v3 planning tables. Prefer targeted updates (re-embedding `title + "\n\n" + summary + "\n\n" + detail` whenever text changes), or reapply categories and run `planning_migrate.py apply && planning_migrate.py export` after any rebuild.
+> **Rebuild warning:** `search_techniques.py build` recreates a schema-v2 DB from scratch and wipes all category assignments and v3 planning tables. Always use targeted transactional updates directly on `techniques.sqlite3` (re-embedding `title + "\n\n" + summary + "\n\n" + detail` whenever text changes).
 
 ### Subject categories (10 — closed by default)
 
@@ -175,18 +174,14 @@ Assign **1–5 unique categories** per technique (prefer 1–3, smallest adequat
 7. *Agent training vs. evaluation:* environments/trajectories/harnesses → `rl-distillation-agents`; benchmarks/scoring → `evaluation-benchmarking`.
 8. *Algorithm vs. kernel:* new computation/selection rule → algorithmic category; scheduling/fusion/compilation → `inference-serving-kernels`.
 
-### Planning metadata, migration & verification
+### Planning metadata & verification
 
-- Edit bulk v3 planning records in `planning_data/` (`vocabulary.json`, `batch_*.json[l]`). Assign `decision_groups` by the *decision changed* (not subject category): exactly 1 primary + ≤2 secondary. Respect edge direction invariants above and keep `requires` acyclic.
-- Workflow commands:
+- `techniques.sqlite3` is the single source of truth for both v2 content/categories/citations and v3 planning tables (`technique_groups`, `technique_stages`, `technique_guidance`, `technique_relationships`).
+- When adding or updating techniques, write directly to `techniques.sqlite3` inside a transaction with `PRAGMA foreign_keys = ON`. Assign `decision_groups` by the *decision changed* (not subject category): exactly 1 primary + ≤2 secondary. Respect edge direction invariants above (symmetric types stored once with `from_technique_id < to_technique_id`) and keep `requires` acyclic.
+- Verify after any edit:
 
 ```sh
-python3 planning_migrate.py backup      # writes verified backups/pre-v3.sqlite3
-python3 planning_migrate.py apply       # idempotent DDL + planning_data import
-python3 planning_migrate.py export      # regenerates deterministic technique_map.json
-python3 planning_migrate.py validate    # DB + coverage + graph invariant checks
-python3 planning_migrate.py rollback    # restores backups/pre-v3.sqlite3
-python3 tests/test_planning.py          # end-to-end DB + HTTP + planner tests
+python3 tests/test_planning.py          # end-to-end DB + HTTP + planner + invariant tests
 ```
 
 ### Optional: local semantic search setup
