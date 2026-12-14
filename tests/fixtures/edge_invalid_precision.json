@@ -1,0 +1,9 @@
+{
+ "intended_use": "test",
+ "starting_point": "serving_only",
+ "target_precision": "float7",
+ "serving_hardware": {
+  "device_count": 1,
+  "memory_gib_per_device": 80
+ }
+}

@@ -1,0 +1,20 @@
+{
+ "intended_use": "serving only",
+ "starting_point": "serving_only",
+ "architecture": "dense",
+ "total_parameters_billions": 7,
+ "active_parameters_billions": 7,
+ "target_precision": "bf16",
+ "offload_allowed": false,
+ "quantization_allowed": false,
+ "serving_hardware": {
+  "device_count": 1,
+  "memory_gib_per_device": 8,
+  "supported_precision": [
+   "bf16"
+  ]
+ },
+ "modalities": [
+  "text"
+ ]
+}

@@ -1,0 +1,1197 @@
+[
+ {
+  "id": 45,
+  "primary_group": "distributed-training-recovery",
+  "secondary_groups": [
+   "backbone-moe-stability",
+   "kernels-compiler-bottlenecks"
+  ],
+  "stages": [
+   {
+    "stage": "prototype-infrastructure",
+    "role": "decide"
+   },
+   {
+    "stage": "small-controlled-studies",
+    "role": "validate"
+   },
+   {
+    "stage": "pretraining-continued-training",
+    "role": "implement"
+   }
+  ],
+  "guidance": {
+   "problem": "Hot MoE experts overload some expert-parallel ranks while others idle, stalling pipeline steps.",
+   "mechanism": "Count actual routed assignments per layer/micro-batch, place temporary replicas of hot experts on less-busy ranks, split assignments among instances, overlap weight transfer and gradient reduction with independent attention work.",
+   "decision_changed": "Whether to pay replica memory/copy cost to balance realized routing instead of static expert placement.",
+   "applicability": "MoE training with skewed routing; expert parallelism with pipeline training; replica transfers can overlap independent compute",
+   "skip_reasons": "Routing already balanced; No EP/pipeline structure to exploit; Replica transfer/reduction cannot overlap and outweighs gain",
+   "required_capabilities": "router/dispatch instrumentation; replica weight transfer and gradient reduce-to-home; asynchronous readiness signalling; version-consistent replica parameters",
+   "inputs": "per-layer/micro-batch expert assignment counts; EP rank placement and capacity; expert weights and gradients",
+   "implementation": "Plan replicas from realized routes, preserving expert IDs and gates; Start copies early and gate GEMM on per-peer readiness; Reduce replica gradients to home expert before optimizer step; handle zero-copy buffer lifetime in backward",
+   "outputs": "Balanced per-rank assignment loads; Same logical MoE result as unreplicated routing",
+   "benefits": "Higher training throughput when routing skew is the bottleneck (reported for UltraEP baseline; M4 async variant not isolated)",
+   "costs": "Replica memory; extra weight copies and gradient reductions; planner complexity",
+   "failure_modes": "Stale or mismatched replica parameter version; Zero-copy views reused by next op corrupting backward inputs; Balanced counts but uneven grouped-GEMM work within a rank",
+   "sensitivity": "Sensitive to routing skew, overlap window, and residual intra-rank GEMM imbalance; less useful as skew falls.",
+   "baseline": "Static EP placement without replication (Megatron-LM without balancing in UltraEP report).",
+   "success_criteria": "Reduced max/mean rank load imbalance; Step-time/throughput gain net of copy and reduction cost; Gradient parity with unreplicated MoE",
+   "diagnostics": "Assignments per expert/rank/layer; exposed transfer and reduction wait; per-rank GEMM durations",
+   "fallback": "Disable replication and revert to static placement/grouped GEMM scheduling.",
+   "confidence": "medium",
+   "evidence_notes": "MiniMax M4 §3.2.1; Kimi K3 §5.2.1/App.E MoonEP; UltraEP §4.2/§8. M4 gain not isolated."
+  },
+  "relationships": [
+   {
+    "to": 59,
+    "type": "complements",
+    "scope": "MoE load handling in training vs serving",
+    "conditions": "Same MoE model served after training; mechanisms address different phases.",
+    "rationale": "Both rebalance MoE work (expert placement in training, attention/FFN disaggregation in decode) but are not substitutes.",
+    "evidence_status": "inferred",
+    "evidence_refs": "technique_ids:45,59"
+   }
+  ]
+ },
+ {
+  "id": 46,
+  "primary_group": "multimodal-vision",
+  "secondary_groups": [
+   "distributed-training-recovery"
+  ],
+  "stages": [
+   {
+    "stage": "small-controlled-studies",
+    "role": "validate"
+   },
+   {
+    "stage": "pretraining-continued-training",
+    "role": "implement"
+   },
+   {
+    "stage": "context-modality-adaptation",
+    "role": "implement"
+   }
+  ],
+  "guidance": {
+   "problem": "Variable-resolution vision batches imbalance workers; one huge image can stall an otherwise balanced batch.",
+   "mechanism": "Three passes: assign whole samples by estimated ViT cost, repack whole images by decreasing cost to least-loaded ranks, then context-parallel shard only residual oversized images along patches.",
+   "decision_changed": "Placement granularity for vision encoding: sample-level, image-level, or patch-sharded.",
+   "applicability": "Variable image sizes/resolutions in training; Multi-image samples; Encoder cost estimable from metadata before payload read",
+   "skip_reasons": "Uniform image sizes; Images cannot move across workers; Cost model uncalibrated and misleading",
+   "required_capabilities": "metadata cost model (e.g. patches with linear+quadratic terms, calibrated); sample/image packing; vision context parallelism; order/identity-preserving gather",
+   "inputs": "Image patch counts/metadata; worker loads; sample/image identities and order",
+   "implementation": "Estimate cost before reading payloads; rotate tie-breaks to avoid repeat large-job ranks; LPT-pack whole images, preserve identity/order for embedding gather and gradient return; Activate CP only for residual tail groups above a chosen load-ratio rule; scale replicated weight grads for active degree",
+   "outputs": "Balanced encoder loads; Embeddings returned in original sample/image order",
+   "benefits": "Less encoder idle time from size skew; I/O can also be distributed across LM CP ranks (DeepSeek variant)",
+   "costs": "Transfer and sharding overhead; collectives for split images; cost-model calibration",
+   "failure_modes": "Estimation error or transfer cost exceeding packing gain; LPT bound inapplicable under movement restrictions; Filesystem saturation dominating encoder balance",
+   "sensitivity": "Highly sensitive to cost-model accuracy, image-size distribution, and whether the tail is one huge image vs many medium ones.",
+   "baseline": "Whole-sample assignment only, no image repacking or CP tail split.",
+   "success_criteria": "Lower max/mean encoder load; Step-time gain net of transfer/collective overhead; Correct order restoration",
+   "diagnostics": "Per-rank estimated vs actual encoder time; transfer bytes/time; FS throughput vs encoder time",
+   "fallback": "Sample-level placement only; disable CP splitting if overhead dominates.",
+   "confidence": "medium",
+   "evidence_notes": "MiniMax M4 §3.2.2; Kimi K3 §5.2.3; DeepSeek-V4.1-Flash §3.1.1. No per-pass throughput ablation reported."
+  },
+  "relationships": []
+ },
+ {
+  "id": 47,
+  "primary_group": "distributed-training-recovery",
+  "secondary_groups": [
+   "attention-position-longrange",
+   "kernels-compiler-bottlenecks"
+  ],
+  "stages": [
+   {
+    "stage": "prototype-infrastructure",
+    "role": "implement"
+   },
+   {
+    "stage": "small-controlled-studies",
+    "role": "validate"
+   },
+   {
+    "stage": "pretraining-continued-training",
+    "role": "implement"
+   }
+  ],
+  "guidance": {
+   "problem": "Under context parallelism, sparse-attention KV/index exchanges serialize long-context training steps.",
+   "mechanism": "Overlap index-key exchange with main QKV projections and main-KV exchange with score/top-k work across independent indexer/main branches; clip exchanged KV to causal mask and stage traffic per node/NIC.",
+   "decision_changed": "Whether communication is exposed or hidden behind the other attention branch in forward and backward.",
+   "applicability": "Sparse/indexer attention under CP; Long packed sequences with document boundaries; Independent branch compute windows exist",
+   "skip_reasons": "Transfer longer than any independent compute window; CP traffic contends with expert-parallel traffic on same fabric; Conventional all-gather already hidden at target context",
+   "required_capabilities": "CP all-to-all-v cast/reduce; branch-independent stream scheduling with events at producer-consumer boundaries; causal-mask-clipped variable-length exchange; multi-stage per-node/per-NIC distribution",
+   "inputs": "Local Q/K/V and index keys; selected block IDs; mask/packing metadata",
+   "implementation": "Launch index exchange after index projection; run main projections meanwhile, then main KV exchange during scoring/selection; Mirror overlaps in backward, including with core-attention recomputation replay; Prepare mask metadata once per batch; reduce locally before cross-node return where staged",
+   "outputs": "Selected blocks and KV resident for sparse attention with less exposed wait",
+   "benefits": "Hides transfers behind useful branch work and cuts exchanged KV tokens vs full all-gather (traffic measured; step-time gain not isolated)",
+   "costs": "Scheduling complexity; metadata for exact top-k union exchange if used; fabric contention management",
+   "failure_modes": "Waiting on wrong stream/event boundary; Transfer exceeds overlap window at very long context; Per-layer data-dependent metadata overhead",
+   "sensitivity": "Sensitive to context length, CP degree, fabric contention with EP traffic, and branch imbalance.",
+   "baseline": "Full-sequence all-gather KV exchange without branch overlap.",
+   "success_criteria": "Lower exposed communication wait in step time; Reduced KV tokens sent and per-NIC max send; Identical attention results",
+   "diagnostics": "Exposed wait per exchange; bytes per NIC/stage; overlap efficiency per branch in fwd/bwd",
+   "fallback": "Mask-clipped exchange without overlap, or conventional all-gather at shorter contexts.",
+   "confidence": "medium",
+   "evidence_notes": "MiniMax M4 §3.2.3 Fig.9; MSA2 §§4.3.1-4.3.3 traffic measurements. No isolated step-time gain."
+  },
+  "relationships": [
+   {
+    "to": 48,
+    "type": "precedes",
+    "scope": "M4/MagSparse sparse-attention training schedule",
+    "conditions": "Same indexer+main-branch CP setup with detached KL objective.",
+    "rationale": "Branch overlap creates the schedule windows in which indexer KL backward is prefetched/overlapped.",
+    "evidence_status": "inferred",
+    "evidence_refs": "technique_ids:47,48"
+   }
+  ]
+ },
+ {
+  "id": 48,
+  "primary_group": "kernels-compiler-bottlenecks",
+  "secondary_groups": [
+   "attention-position-longrange",
+   "distributed-training-recovery"
+  ],
+  "stages": [
+   {
+    "stage": "prototype-infrastructure",
+    "role": "implement"
+   },
+   {
+    "stage": "small-controlled-studies",
+    "role": "validate"
+   },
+   {
+    "stage": "pretraining-continued-training",
+    "role": "implement"
+   }
+  ],
+  "guidance": {
+   "problem": "Indexer KL backward recomputes softmaxes and scalar loss redundantly and waits for main backward.",
+   "mechanism": "Save main and index LSEs in existing forward passes, reconstruct teacher/student probabilities in backward, update only indexer projections with detached hidden input, and prefetch this work before main attention backward.",
+   "decision_changed": "Whether to materialize scalar KL and run indexer backward late, or fuse/prefetch a detached-gradient-only backward.",
+   "applicability": "Sparse-attention indexer trained by KL to detached main-attention teacher; Only indexer gradients needed; Forward already computes needed LSEs",
+   "skip_reasons": "Scalar KL value or loss-dependent scaling needed for metrics/control; Teacher/hidden state not detached in intended objective; Mask/support/normalization cannot be preserved in replay",
+   "required_capabilities": "LSE capture in attention and index passes; fused KL backward kernel; replay of selected causal support; early launch overlapping MoE dispatch backward",
+   "inputs": "Queries/keys for teacher and index branches; per-head/per-group LSEs; top-k indices and causal mask",
+   "implementation": "Record main LSE per query/head and index normalizer via logsumexp over selected blocks; Reconstruct probabilities as exp(logit-LSE); average teacher within GQA group; Run fused backward on exact support; keep variant-specific exclusions (e.g. local block in compressed-index)",
+   "outputs": "Index query/key gradients without dedicated scalar KL forward",
+   "benefits": "Avoids redundant softmax/KL work and hides detached backward behind other backward work",
+   "costs": "Extra lifetime for replayed tensors/normalizers; kernel complexity, atomics for index-key grads",
+   "failure_modes": "Normalization/support mismatch vs forward; Pooling future keys into local block in compressed variant; Losing grads if downstream scaling later required",
+   "sensitivity": "Sensitive to selected-support size, GQA grouping, and prefetch window availability.",
+   "baseline": "Separate scalar KL forward plus unfused, late indexer backward.",
+   "success_criteria": "Gradient parity with reference KL backward; Lower exposed backward wait; Scalar metric still available where needed",
+   "diagnostics": "Gradient error vs reference; overlap window utilization; memory lifetime of saved LSE/replay tensors",
+   "fallback": "Unfused KD/KL backward with explicit scalar loss.",
+   "confidence": "medium",
+   "evidence_notes": "MiniMax M4 §3.2.3 Fig.10; MSA §4.3; MSA2 §§3.2.2/3.4.2/4.2.3; community MSA2 KL kernel example. Wall-clock gain not isolated."
+  },
+  "relationships": [
+   {
+    "to": 47,
+    "type": "benefits_from",
+    "scope": "CP sparse-attention backward schedule",
+    "conditions": "Branch overlap windows available during paired MLP/MoE backward.",
+    "rationale": "Prefetching indexer backward depends on overlap schedule established for branch exchanges.",
+    "evidence_status": "inferred",
+    "evidence_refs": "technique_ids:47,48"
+   }
+  ]
+ },
+ {
+  "id": 49,
+  "primary_group": "distributed-training-recovery",
+  "secondary_groups": [
+   "evaluation-quality-transfer-cost"
+  ],
+  "stages": [
+   {
+    "stage": "prototype-infrastructure",
+    "role": "implement"
+   },
+   {
+    "stage": "pretraining-continued-training",
+    "role": "validate"
+   },
+   {
+    "stage": "serving-validation",
+    "role": "validate"
+   }
+  ],
+  "guidance": {
+   "problem": "Large training jobs lose wall time to stalls whose causing rank is hidden by peers waiting on it; total downtime is unmeasured by phase.",
+   "mechanism": "Split lost time into detect/diagnose/restart/reload+replay with explicit boundaries; correlate hardware, middleware (collective traces/stacks), and application timings; overlay them on an all-rank dependency graph and replay suspected ops at healthy durations.",
+   "decision_changed": "Where to invest in recovery: faster detection, diagnosis, restart, more frequent checkpoints, or fixing a specific slow operation/hardware class.",
+   "applicability": "Multi-rank training with stalls/hangs; Collective-based frameworks with trace support; Jobs large enough that incident cost matters",
+   "skip_reasons": "Single-node/small jobs without collective stalls; No synchronized clocks/traces obtainable; Instrumentation perturbation exceeds diagnostic value",
+   "required_capabilities": "hardware/fabric health telemetry; middleware collective tracing (e.g. flight recorder) and stacks; application op timings keyed by micro-batch/clock; dependency-graph critical-path replay",
+   "inputs": "GPU ECC/link/throughput counters; per-rank collective sequence/history; pipeline op durations and clocks",
+   "implementation": "Define event boundaries ending at first confirmed healthy progress after replay; Align by process group/collective sequence/rank; distinguish scheduled/started/completed; Replay suspect op at healthy duration to rank hypotheses, then confirm with counters/follow-up traces",
+   "outputs": "Per-incident phase costs; Ranked causal hypothesis for delaying operation",
+   "benefits": "Makes recovery investment targeted; separates noticing a stall from confirming its cause",
+   "costs": "Trace storage/overhead; clock synchronization and analysis engineering",
+   "failure_modes": "Clock skew or missing traces misattributing cause; Trace buffer too small, losing history; Co-occurring faults; replay only ranks hypotheses",
+   "sensitivity": "Sensitive to trace completeness, buffer size, and clock alignment; narrower than ETTR-style productive-time metrics.",
+   "baseline": "Aggregate downtime or ETTR without phase split or dependency graph.",
+   "success_criteria": "Phase costs sum to observed lost time; Diagnosis identifies delaying op corroborated by counters; Reduced time-to-diagnose on repeat incidents",
+   "diagnostics": "Detect/diagnose/restart/reload durations; collective start/complete gaps; critical path in dependency graph",
+   "fallback": "Middleware timeout dumps and stacks without full graph replay.",
+   "confidence": "medium",
+   "evidence_notes": "MiniMax M4 §3.2.4 Eq.18 + MGraph description; Kokolis ETTR contrast; PyTorch Flight Recorder; Mycroft §7.4 operational reference (no matched baseline)."
+  },
+  "relationships": [
+   {
+    "to": 50,
+    "type": "validates",
+    "scope": "Restart/recovery overhead measurement",
+    "conditions": "Restart technique deployed on instrumented cluster.",
+    "rationale": "Phase-split timing (restart, reload, replay) is the measurement framework that quantifies prewarm and checkpoint benefits.",
+    "evidence_status": "inferred",
+    "evidence_refs": "technique_ids:49,50,51"
+   }
+  ]
+ },
+ {
+  "id": 50,
+  "primary_group": "distributed-training-recovery",
+  "secondary_groups": [
+   "kernels-compiler-bottlenecks"
+  ],
+  "stages": [
+   {
+    "stage": "prototype-infrastructure",
+    "role": "implement"
+   },
+   {
+    "stage": "pretraining-continued-training",
+    "role": "validate"
+   },
+   {
+    "stage": "post-training",
+    "role": "validate"
+   }
+  ],
+  "guidance": {
+   "problem": "Restarted jobs repay one-time compilation, autotuning, image, index, and checkpoint-read costs before first usable step.",
+   "mechanism": "Prebuild/package compiled artifacts, seed node-local caches before launch, fetch dataset indexes and checkpoint reads early, then warm up collectives/JIT paths without advancing restored state.",
+   "decision_changed": "Whether startup work stays on the resume critical path or is moved to image/node-local preparation.",
+   "applicability": "Frequent restarts/preemptions; JIT/autotuned kernels and large container images; Stable hardware/software stack across restarts",
+   "skip_reasons": "Cold starts rare and long-lived; Shapes/versions churn so caches rarely hit; Node-local storage unavailable",
+   "required_capabilities": "container/image packaging of extensions and cubins; node-local cache seeding and coordinated publication; representative-shape warmup; cache compatibility keys (arch, ABI, compiler, config)",
+   "inputs": "Framework/accelerator stack; dataset indexes; checkpoint to restore",
+   "implementation": "Bake or archive artifacts per hardware class; seed before workers start; publish atomically so partial caches are invisible; Exercise required collectives/JIT with representative shapes without mutating optimizer/cursor/RNG state; Measure through first usable training step, not process launch",
+   "outputs": "Warm caches and primed communication/JIT paths at resume",
+   "benefits": "Large reported cold-to-warm initialization reduction in Nemotron RL deployment (deployment-specific)",
+   "costs": "Node-local storage; cache management/versioning; host RAM pressure from page-cache prefetch",
+   "failure_modes": "Incompatible cache reused across arch/ABI/shape; Concurrent cold nodes saturate shared FS; Uncovered new shapes compile mid-run",
+   "sensitivity": "Sensitive to stack stability, shape diversity, and fraction of startup covered by cacheable artifacts.",
+   "baseline": "Cold resume: pull image, compile/autotune, fetch indexes, read checkpoint after launch.",
+   "success_criteria": "Time to first usable step; cache hit rate on restart; no state advancement during warmup",
+   "diagnostics": "Per-component startup times; cache misses by artifact; shared-FS load during seeding",
+   "fallback": "Cold compile path retained for cache misses/new versions.",
+   "confidence": "medium",
+   "evidence_notes": "MiniMax M4 §3.2.4 restart steps (no matched timing); Nemotron 3 Ultra §3.6.2 Tables 8-9; NeMo-RL persistent JIT cache docs. Figures deployment-specific."
+  },
+  "relationships": [
+   {
+    "to": 51,
+    "type": "complements",
+    "scope": "Failure recovery path",
+    "conditions": "Async checkpointing supplies recent checkpoint; prewarm speeds its use.",
+    "rationale": "51 reduces reload/replay by fresher checkpoints, 50 reduces restart/startup; distinct terms of lost time (see 49).",
+    "evidence_status": "inferred",
+    "evidence_refs": "technique_ids:49,50,51"
+   }
+  ]
+ },
+ {
+  "id": 51,
+  "primary_group": "distributed-training-recovery",
+  "secondary_groups": [],
+  "stages": [
+   {
+    "stage": "prototype-infrastructure",
+    "role": "implement"
+   },
+   {
+    "stage": "small-controlled-studies",
+    "role": "validate"
+   },
+   {
+    "stage": "pretraining-continued-training",
+    "role": "implement"
+   }
+  ],
+  "guidance": {
+   "problem": "Synchronous checkpoints block training and infrequent saves increase progress replayed after failure.",
+   "mechanism": "Copy weights/optimizer state to pinned host staging buffers, hand off to persistent background worker that persists and finalizes while training continues; node-local tier bounds lost progress.",
+   "decision_changed": "Checkpoint frequency and placement: pay host-memory/I-O contention to cut exposed blocking and replay.",
+   "applicability": "Large checkpoints, slow storage vs interconnect; Frequent/failure-prone long jobs; Host pinned memory available per rank",
+   "skip_reasons": "Checkpoints small/fast already; Host memory constrained; Workload cannot tolerate background I/O contention",
+   "required_capabilities": "Pinned host buffers sized per local shard (double-buffer or future-gated reuse); nonblocking D2H on dedicated stream; persistent checkpoint worker; background finalization/publication; rank-local shard saving (e.g. distributed optimizer)",
+   "inputs": "Model and optimizer state shards; checkpoint format/plan; storage target",
+   "implementation": "Snapshot to staging, record event, resume trainer; Writer persists shards in parallel; only finalized saves are recoverable; Cache save plan/metadata; iterate state dict without extra full copy",
+   "outputs": "Completed checkpoints with short exposed blocking; submitted-but-unfinished saves marked non-recoverable",
+   "benefits": "Reported large reduction in exposed save blocking in Nemotron deployment; more frequent snapshots bound replay loss",
+   "costs": "Pinned host memory ~one shard/rank; background I/O contention; risk of mistaking submitted for completed save",
+   "failure_modes": "Buffer reuse before prior save drains overwrites snapshot; Worker death mid-save: must fall back to previous completed checkpoint; Node-local tier lost before flush in correlated failure",
+   "sensitivity": "Sensitive to shard size, storage bandwidth, failure rate, and host memory; does not reduce detect/diagnose/restart time.",
+   "baseline": "Synchronous checkpoint blocking trainer until durable commit.",
+   "success_criteria": "Exposed blocking time per save; checkpoint completion latency; replay amount after injected failure; successful fallback to last completed checkpoint",
+   "diagnostics": "D2H staging window; writer queue depth; finalization/publication lag",
+   "fallback": "Previous completed checkpoint; synchronous save if async path unsafe.",
+   "confidence": "medium",
+   "evidence_notes": "MiniMax M4 §3.2.4; Nemotron 3 Ultra §3.6.2 (blocking-time figures, RL job); NVRx and PyTorch DCP docs. M4 gives no isolated latency."
+  },
+  "relationships": []
+ },
+ {
+  "id": 52,
+  "primary_group": "serving-state-topology",
+  "secondary_groups": [
+   "attention-position-longrange",
+   "kernels-compiler-bottlenecks"
+  ],
+  "stages": [
+   {
+    "stage": "feasibility-exploration",
+    "role": "decide"
+   },
+   {
+    "stage": "serving-validation",
+    "role": "implement"
+   },
+   {
+    "stage": "final-comparison-release",
+    "role": "validate"
+   }
+  ],
+  "guidance": {
+   "problem": "Lookahead indexer designed to hide under main-branch work becomes serialized when fast interconnects shrink communication slack on supernodes.",
+   "mechanism": "Move indexer to a dedicated device group so scoring/top-k runs concurrently with main forward; size index group for all layers while main group loses those devices (wider per-device weight shards).",
+   "decision_changed": "Colocated overlapped indexer vs dedicated device group, trading main-branch capacity for latency.",
+   "applicability": "Two-layer lookahead indexer; Very fast inter-device links/short overlap windows; Latency prioritized over peak throughput; Indexer expensive relative to main slack",
+   "skip_reasons": "Slower fabric where colocated overlap already hides indexer; Fixed device budget and main-branch loss exceeds index exposure; Index stage shorter than main stage at target batch/context",
+   "required_capabilities": "separate device-group allocation; cross-group block-ID transport; two-pool load balancing; capacity accounting for removed main devices",
+   "inputs": "Hidden states for indexer; index/main stage times at target batch/context; device budget and TP degree",
+   "implementation": "Allocate ratio letting both branches run independently; Main branch consumes selected block IDs from index group; Measure index vs main stage time before committing devices",
+   "outputs": "Block IDs produced off main critical path",
+   "benefits": "Reported ~latency reduction with small throughput loss in M4 supernode deployment (no batch/context/baseline detail)",
+   "costs": "Devices removed from main branch; extra traffic, second failure domain, pool balancing",
+   "failure_modes": "Under-provisioned index group re-serializes; Over-provisioned wastes main capacity; Load imbalance between pools",
+   "sensitivity": "Sensitive to interconnect speed, indexer cost share, batch/context, and whether main branch is weight-bandwidth-bound.",
+   "baseline": "Colocated indexer overlapped within main device group; distinct from IndexServe pooled index service.",
+   "success_criteria": "End-to-end latency at target SLO; throughput loss bounded; index stage no longer on critical path",
+   "diagnostics": "Index vs main stage times; block-ID publish latency; per-pool utilization",
+   "fallback": "Colocated overlapped indexer (see 62 for rank-level variant in persistent pipeline).",
+   "confidence": "low",
+   "evidence_notes": "MiniMax M4 §3.3.1; IndexServe contrast (different objective: HBM pooling/concurrency). No ratio/TP/batch/context published."
+  },
+  "relationships": [
+   {
+    "to": 62,
+    "type": "alternative_to",
+    "scope": "Indexer placement in M4 serving",
+    "conditions": "Fast interconnect; indexer on critical path.",
+    "rationale": "52 dedicates a device group on supernodes; 62 dedicates one rank inside Fast MegaEngine persistent pipeline. Related placements, different granularities/configurations; 62 cites 52's measurement as supporting, not ablation.",
+    "evidence_status": "reported",
+    "evidence_refs": "technique_ids:52,62"
+   }
+  ]
+ },
+ {
+  "id": 53,
+  "primary_group": "kernels-compiler-bottlenecks",
+  "secondary_groups": [
+   "precision-lowbit",
+   "serving-state-topology"
+  ],
+  "stages": [
+   {
+    "stage": "prototype-infrastructure",
+    "role": "implement"
+   },
+   {
+    "stage": "small-controlled-studies",
+    "role": "validate"
+   },
+   {
+    "stage": "serving-validation",
+    "role": "validate"
+   }
+  ],
+  "guidance": {
+   "problem": "Small-batch decode GEMMs are memory-bound and pay extra HBM round trips/launches for norm, RoPE, quantization, cache write, and reduction epilogues.",
+   "mechanism": "Fuse epilogues/prologues into tensor-parallel GEMMs (QK: RMSNorm/RoPE/quantize/KV write; O: reduce-scatter), repacking/quantizing tokens while communication in flight.",
+   "decision_changed": "Separate kernels per op vs fused projection+epilogue, accepting tile/layout constraints.",
+   "applicability": "Small decode batches, memory-bound projections; TP sharding can supply fused-path inputs per rank; Epilogue ops are elementwise/cache/reduction on GEMM output tile",
+   "skip_reasons": "Large compute-bound batches where traffic share shrinks; Head spans ranks causing costly peer-column synchronization; Fusion pressures registers/shared memory negatively",
+   "required_capabilities": "Fused GEMM epilogue kernels; in-flight token repack/quantization; cross-rank tile synchronization for per-head norm; numerical parity validation",
+   "inputs": "Token activations per DP group; weight shards; norm/RoPE/quantization parameters",
+   "implementation": "Shard QK by output, O by input; launch GEMM only when TP inputs ready/synchronized; Apply epilogue while tile resident; wait for peer tiles before per-head norm reads; Fuse reduce-scatter into O epilogue instead of HBM round trip",
+   "outputs": "Projected/normalized/quantized outputs and KV writes without intermediate HBM traffic",
+   "benefits": "Reported combined M4 kernel latency reduction; Flux shows mechanism generalizes to other clusters/workloads",
+   "costs": "Constrained tiles/layouts/autotuning; register/shared-memory pressure; complexity",
+   "failure_modes": "Bad head-to-rank mapping serializes epilogue; Numeric divergence from moving norm/RoPE/FP8 into epilogue; Attributing combined-stack gain to single fusion",
+   "sensitivity": "Strongly batch-size sensitive; benefit shrinks as GEMMs become compute-bound.",
+   "baseline": "Unfused TP GEMMs plus separate norm/RoPE/quantize/cache/reduce kernels.",
+   "success_criteria": "End-to-end decode latency at target batch; numerical parity vs unfused reference; reduced launches/HBM traffic",
+   "diagnostics": "Per-kernel launch count and gaps; HBM traffic; epilogue synchronization wait",
+   "fallback": "Unfused kernels for large-batch/pre-fill paths.",
+   "confidence": "medium",
+   "evidence_notes": "MiniMax M4 §3.3.1 (combined figure, no TP/batch/baseline); Kimi K3 §5.4.2 latent fusion (no isolated number); Flux external validation."
+  },
+  "relationships": [
+   {
+    "to": 54,
+    "type": "alternative_to",
+    "scope": "Small-batch decode kernel strategy",
+    "conditions": "Small per-expert/per-token work; different layers targeted.",
+    "rationale": "53 fuses dense projection epilogues; 54 replaces grouped expert GEMM organization. Complementary layers in practice, alternative kernel-design levers for decode latency—not interchangeable.",
+    "evidence_status": "inferred",
+    "evidence_refs": "technique_ids:53,54"
+   }
+  ]
+ },
+ {
+  "id": 54,
+  "primary_group": "kernels-compiler-bottlenecks",
+  "secondary_groups": [
+   "backbone-moe-stability",
+   "precision-lowbit"
+  ],
+  "stages": [
+   {
+    "stage": "prototype-infrastructure",
+    "role": "implement"
+   },
+   {
+    "stage": "small-controlled-studies",
+    "role": "validate"
+   },
+   {
+    "stage": "serving-validation",
+    "role": "validate"
+   }
+  ],
+  "guidance": {
+   "problem": "Grouped-GEMM MoE decode wastes padding/launch/layout when each expert gets too few tokens at small batch.",
+   "mechanism": "Token-centric warps stream expert weight rows per output neuron, convert quantized weights on the fly, accumulate in registers (FP32), and warp-reduce; lane teams split experts within a warp.",
+   "decision_changed": "Expert-centric grouped GEMM vs token-centric streaming for decode.",
+   "applicability": "Small-batch decode, many experts/top-k, few tokens per expert; Weight-bandwidth-bound regime; Warp-level parallelism available",
+   "skip_reasons": "Prefill/large-batch decode with tokens enough to amortize grouped GEMM and reuse tiles; Random routed access destroys streaming efficiency; Quantized activation path retained (quality benefit may not transfer)",
+   "required_capabilities": "Warp/lane-team kernel mapping; on-the-fly dequantization; offline weight-layout permutation; warp reduction",
+   "inputs": "Routed expert IDs and gates per token; expert weights (possibly quantized); activations",
+   "implementation": "Gate/up: warp owns one intermediate neuron per (token,expert); down: warp owns output dim, folds routing weights into FP32 accumulator; Subdivide warp into lane teams over disjoint experts; permute weights offline once",
+   "outputs": "Expert outputs without materializing per-expert intermediates in memory",
+   "benefits": "WarpDecode reported decode throughput/correctness gains on its benchmark; K3 variant not isolated",
+   "costs": "Implementation complexity; dequantization and reduction overhead; non-contiguous routed reads",
+   "failure_modes": "Assuming fixed batch threshold instead of measuring crossover including dispatch/layout; Accuracy gap if deployment keeps quantized activations",
+   "sensitivity": "Sensitive to tokens-per-expert distribution, top-k, weight layout, and batch size; flat vs context in WarpDecode evaluation.",
+   "baseline": "Expert-centric grouped GEMM with padding/scatter/combine.",
+   "success_criteria": "Decode throughput vs grouped GEMM across token counts; cosine/max-diff vs FP32 reference; achieved bandwidth",
+   "diagnostics": "Tokens-per-expert histogram; effective bandwidth; dispatch/layout overhead share",
+   "fallback": "Grouped GEMM above measured crossover.",
+   "confidence": "medium",
+   "evidence_notes": "WarpDecode (Cursor) B200 evaluation; Kimi K3 §5.4.2 lane-team variant without isolated speedup. Hardware/workload specific."
+  },
+  "relationships": [
+   {
+    "to": 59,
+    "type": "complements",
+    "scope": "MoE decode efficiency",
+    "conditions": "AFD aggregates tokens to FFN pool, raising tokens/expert.",
+    "rationale": "59 may move FFN out of the tiny-token regime where 54 wins; crossover must be re-measured jointly—potential tension, not automatic complement.",
+    "evidence_status": "inferred",
+    "evidence_refs": "technique_ids:54,59"
+   }
+  ]
+ },
+ {
+  "id": 55,
+  "primary_group": "serving-state-topology",
+  "secondary_groups": [
+   "attention-position-longrange",
+   "kernels-compiler-bottlenecks"
+  ],
+  "stages": [
+   {
+    "stage": "feasibility-exploration",
+    "role": "decide"
+   },
+   {
+    "stage": "serving-validation",
+    "role": "implement"
+   },
+   {
+    "stage": "final-comparison-release",
+    "role": "validate"
+   }
+  ],
+  "guidance": {
+   "problem": "Full attention histories exceed HBM in long-context serving, but sparse selection needs only a small per-layer working set.",
+   "mechanism": "Store complete KV on NVMe SSD (page-aligned blocks), keep compressed indexes/pinned blocks/active cache in HBM; lookahead indexer plans and deduplicates reads two layers early, GPU submission/completion kernels overlap transfer with compute.",
+   "decision_changed": "HBM/DRAM-resident KV vs SSD-backed KV with planned prefetch, given sparse working set.",
+   "applicability": "Sparse attention with lookahead indexer; Selected working set << full history; Page-aligned KV layout (one miss = one SSD read); GPU-driven storage path available",
+   "skip_reasons": "Dense attention or large selected working set; No trained lookahead indexer; SSD latency/endurance/network cannot meet SLO; Cheaper to add HBM/DRAM tier",
+   "required_capabilities": "KV cache planner with dedup/reservation/protection; split submit/complete I/O kernels; NVMe/RoCE queue management; exclusive controller takeover operations",
+   "inputs": "Selected block IDs per request/layer; HBM hits/misses; SSD pool and staging slots",
+   "implementation": "Deduplicate selections across query positions; protect reserved slots through last attention use; Issue reads in submission kernel, validate/visibility in completion kernel before attention; Prefill selections warm decode cache",
+   "outputs": "Selected KV blocks resident in HBM at attention time; late reads stall wait without changing selection",
+   "benefits": "MFlashKV reported throughput/TPOT gains vs other offloading systems on its testbed/trace; near all-HBM fraction at equal batch in that setup",
+   "costs": "SSD latency/random-read limits, endurance, network fan-out; invasive exclusive controller control (unmount/dedicate device); planner complexity",
+   "failure_modes": "Write corrupting filesystem metadata if device not dedicated; Miss rate/traffic rises with dense selection; Read stall on critical path when lookahead window insufficient",
+   "sensitivity": "Sensitive to sparsity/selectivity, lookahead distance, SSD/network latency distribution, and batch/session count.",
+   "baseline": "All-HBM KV, host-DRAM tier (HiSparse/HiCache class), or other SSD prefetch (Janus class) on same testbed.",
+   "success_criteria": "Throughput and TPOT at target sessions/batch vs baselines; read-stall share; fraction of all-HBM throughput",
+   "diagnostics": "Hit/miss and dedup rates; read latency percentiles by locality/batch; reserved-slot occupancy",
+   "fallback": "DRAM/HBM KV tier; disable SSD tier if stall share exceeds budget.",
+   "confidence": "medium",
+   "evidence_notes": "MiniMax M4 §3.3.2; MFlashKV paper/repo. Numbers are single-testbed/trace; no universal SSD-vs-HBM ratio or cost claim."
+  },
+  "relationships": [
+   {
+    "to": 52,
+    "type": "benefits_from",
+    "scope": "Lookahead indexer availability",
+    "conditions": "Model already has two-layer lookahead sparse attention.",
+    "rationale": "55 depends on lookahead selection produced by indexer architecture (cf. 52/62 placement variants); placement itself is not required by 55.",
+    "evidence_status": "inferred",
+    "evidence_refs": "technique_ids:52,55,62"
+   },
+   {
+    "to": 56,
+    "type": "alternative_to",
+    "scope": "Long-history state reuse strategy",
+    "conditions": "Hybrid recurrent model vs sparse-attention KV model.",
+    "rationale": "55 offloads sparse KV blocks to SSD; 56 reuses joint recurrent+attention prefix state. Different architectures—alternative state-tiering levers, not substitutes within one model.",
+    "evidence_status": "inferred",
+    "evidence_refs": "technique_ids:55,56"
+   }
+  ]
+ },
+ {
+  "id": 56,
+  "primary_group": "serving-state-topology",
+  "secondary_groups": [
+   "attention-position-longrange"
+  ],
+  "stages": [
+   {
+    "stage": "prototype-infrastructure",
+    "role": "implement"
+   },
+   {
+    "stage": "small-controlled-studies",
+    "role": "validate"
+   },
+   {
+    "stage": "serving-validation",
+    "role": "implement"
+   }
+  ],
+  "guidance": {
+   "problem": "Hybrid recurrent+global-attention prefix reuse fails if attention KV and recurrent state cannot both restore at same token boundary; coarse blocks make short prefixes unreusable.",
+   "mechanism": "Unified paged pool for recurrent states and attention KV with fine hash blocks inside coarse physical pages; sparse recurrent checkpoints only at hash endpoints; hit requires checkpoint in every recurrent cache group at longest common boundary.",
+   "decision_changed": "Prefix-cache granularity and joint state management for hybrid layers.",
+   "applicability": "Hybrid recurrent (KDA/Mamba) + global attention models; Multi-turn/shared-prefix workloads with long histories; Re-prefill cost >> restore cost",
+   "skip_reasons": "Little prefix sharing or mostly unique requests; Short requests below one hash block; Tight HBM cannot afford checkpoints/copy-on-write/index",
+   "required_capabilities": "Chained-hash prefix index over fine blocks; coarse page allocation with shared refcount/eviction; sparse recurrent checkpointing; cross-group hit pinning and atomic invalidation on eviction; per-head contiguous state layout for TP re-layout",
+   "inputs": "Token prefix hashes; MLA KV pages; recurrent states at hash endpoints",
+   "implementation": "Register partially-filled page under chained hash of last complete hash block; advance endpoint as page fills; Persist recurrent state at last hash-aligned position; retain turn-boundary checkpoints preferentially; Pin hit blocks across all groups before allocation; copy snapshot to private state just before forward; exclude in-step registrations until copy lands",
+   "outputs": "Longest reusable boundary (multiple of hash block, not necessarily physical block) with both states restored",
+   "benefits": "Avoids recomputing shared prefixes within coarse pages; enables reuse below physical-block size",
+   "costs": "Checkpoint/hash memory, copy-on-write pages, cross-group bookkeeping; physical page size still controls fragmentation",
+   "failure_modes": "State not matching declared prefix after eviction/TP reconfiguration/failed transfer; Private allocation evicting just-hit block (prevented by pinning); Checkpoint cadence too sparse for actual sharing points",
+   "sensitivity": "Sensitive to hash-block and physical-page sizes, checkpoint cadence, sharing length distribution, and HBM budget. Affected by 15: recurrent layers make state checkpointing necessary at all (pure attention gets per-token reuse).",
+   "baseline": "Block-hash prefix cache at physical-block granularity with one block size for all layers.",
+   "success_criteria": "Hit rate and avoided prefill tokens; latency/TTFT benefit net of copies; exact state-prefix correspondence after eviction/transfer tests",
+   "diagnostics": "Hit boundary distribution; checkpoint availability per group; eviction/invalidation events; copy overhead",
+   "fallback": "No prefix reuse for recurrent part (recompute), or vLLM-style block-boundary Mamba snapshots with larger attention blocks.",
+   "confidence": "medium",
+   "evidence_notes": "Kimi K3 §5.4.1 Fig.12 (no isolated hit-rate/latency); Nemotron 3 Ultra §5.1 periodic Mamba snapshots; vLLM hybrid KV manager design. Relation to 15 inferred from architecture."
+  },
+  "relationships": [
+   {
+    "to": 15,
+    "type": "requires",
+    "scope": "Hybrid-model serving with prefix reuse",
+    "conditions": "Prefix reuse is enabled for a hybrid recurrent plus periodic global-attention model.",
+    "rationale": "56 genuinely needs 15's hybrid architecture, because only interleaved fixed-size recurrent state plus growing global-attention KV creates the joint checkpoint/KV boundary problem 56 solves.",
+    "evidence_status": "reported",
+    "evidence_refs": "technique_ids:15,56"
+   },
+   {
+    "to": 57,
+    "type": "precedes",
+    "scope": "Decode state lifecycle",
+    "conditions": "Hybrid model also uses speculative decoding.",
+    "rationale": "56 explicitly preserves normal prefix/prefill-decode state carrying; 57 avoids enlarging that payload with per-draft snapshots. Sequencing is architectural, not a measured dependency.",
+    "evidence_status": "inferred",
+    "evidence_refs": "technique_ids:56,57"
+   }
+  ]
+ },
+ {
+  "id": 57,
+  "primary_group": "speculative-decoding",
+  "secondary_groups": [
+   "kernels-compiler-bottlenecks",
+   "serving-state-topology"
+  ],
+  "stages": [
+   {
+    "stage": "prototype-infrastructure",
+    "role": "implement"
+   },
+   {
+    "stage": "small-controlled-studies",
+    "role": "decide"
+   },
+   {
+    "stage": "serving-validation",
+    "role": "validate"
+   }
+  ],
+  "guidance": {
+   "problem": "Recurrent decode state is overwritten in place; rejected speculative tokens cannot be rolled back by KV truncation, and per-position full-state snapshots multiply state traffic.",
+   "mechanism": "Cache only smaller projected draft inputs (or checkpoint + bounded input buffer), replay accepted prefix on chip in fused kernel to rebuild state at accepted/bonus boundary, drop rejected inputs.",
+   "decision_changed": "Snapshot full recurrent state per draft position vs replay accepted inputs from cached projections/buffer.",
+   "applicability": "Recurrent/hybrid models with in-place state; Speculative decoding with verification; Large serving batches where state traffic dominates; Projected input << full state",
+   "skip_reasons": "Pure attention (KV truncation simpler); Replay compute exceeds saved state traffic; No speculative decoding",
+   "required_capabilities": "Fused recurrence kernel (conv/norm/gating/recurrence/out-norm in one loop where applicable); projected-input/SSM-input buffer; checkpoint cadence and precision policy; exact acceptance/bonus semantics",
+   "inputs": "Draft projected inputs; last recurrent checkpoint; verification accept/reject outcome",
+   "implementation": "Store inputs not states per draft position; replay accepted only; Share one loop for replayed tokens, bonus token, next draft window (K3 fusion); Or buffer inputs and fold into checkpoint only when full (ReplaySSM); discard rejects by pointer move",
+   "outputs": "Recurrent state restored at accepted boundary; verified/bonus states written back",
+   "benefits": "Less state memory/traffic than per-position snapshots; sub-linear verification latency growth reported by K3 (no isolated table)",
+   "costs": "Replay compute; input buffer; tight fusion requirement",
+   "failure_modes": "Unfused replay pass erases gain; Precision mismatch between output and recurrence checkpoints changing acceptance/quality; Checkpoint interval poorly chosen (traffic vs replay tradeoff)",
+   "sensitivity": "Sensitive to state-vs-input size ratio, draft window/accept length, checkpoint cadence C, and batch size.",
+   "baseline": "Full recurrent-state snapshot at every draft position (169); also KV truncation for pure attention.",
+   "success_criteria": "Verification latency/throughput vs snapshot baseline at serving batch; output parity/KL and downstream accuracy; state traffic reduction",
+   "diagnostics": "Replay tokens per step; state bytes moved; accept-length distribution; kernel fusion overhead",
+   "fallback": "169 snapshot rollback for recurrent state.",
+   "confidence": "medium",
+   "evidence_notes": "Kimi K3 §5.4.2 (no isolated throughput table); ReplaySSM §4-5 reported speedups/KL on its models/hardware. 169 detail explicitly frames replay as the avoided alternative."
+  },
+  "relationships": [
+   {
+    "to": 169,
+    "type": "alternative_to",
+    "scope": "Recurrent speculative rollback",
+    "conditions": "Hybrid/recurrent model with speculative verification and rejected suffixes.",
+    "rationale": "169 saves/restores full recurrent state at draft boundaries; 57 replays accepted projected inputs to rebuild state. 169's detail names replay as alternative it avoids; 57 reports state-caching baselines beaten/sub-linear. Choose by state-traffic vs replay-compute crossover.",
+    "evidence_status": "reported",
+    "evidence_refs": "technique_ids:57,169"
+   }
+  ]
+ },
+ {
+  "id": 58,
+  "primary_group": "serving-state-topology",
+  "secondary_groups": [
+   "evaluation-quality-transfer-cost"
+  ],
+  "stages": [
+   {
+    "stage": "feasibility-exploration",
+    "role": "decide"
+   },
+   {
+    "stage": "serving-validation",
+    "role": "implement"
+   },
+   {
+    "stage": "final-comparison-release",
+    "role": "validate"
+   }
+  ],
+  "guidance": {
+   "problem": "Cache-blind routing forces expensive prefix re-prefill on misses; bursty ultra-long requests starve short-request latency under average-based admission.",
+   "mechanism": "Pin sessions to primary cluster holding prefix via consistent hashing with pre-assigned secondary for failover (cold re-prefill spread fleet-wide); give each request class its own resource budget.",
+   "decision_changed": "Load-blind vs cache-aware affinity routing, and per-request vs per-class admission budgets.",
+   "applicability": "Long reusable prefixes (coding-sized contexts); Slow inter-cluster vs fast intra-cluster links; Traffic mix spans orders of magnitude in request cost",
+   "skip_reasons": "Low prefix reuse / mostly unique long requests; Affinity skew exceeds recovered KV work (CacheRoute counterexamples); Request classes cannot be classified accurately",
+   "required_capabilities": "Consistent hashing with primary/secondary assignment; bounded-load/virtual-node spreading; per-class budget admission control; failover re-prefill capacity",
+   "inputs": "Session/prefix location; request length/class; cluster cache and load state",
+   "implementation": "Route subsequent session requests to prefix-holding cluster; secondary takes over on failure with cold cache; Enforce class budgets so long-request bursts cap at their share; Gate with shadow replay before enabling affinity",
+   "outputs": "Higher cache hit rate, bounded blast radius on cluster failure, protected short-request SLOs",
+   "benefits": "CacheRoute reported hit-rate/throughput gains on its system and skew counterexamples; K3 policies without published tables",
+   "costs": "Load imbalance/hot clusters; reduced peak utilization from budgets; secondary failover re-prefill",
+   "failure_modes": "Hot session/prefix overloads primary; Secondary cold start after failover; Misclassified requests bypass budgets",
+   "sensitivity": "Sensitive to prefix-length/reuse distribution, cache size, class mix, and failure rate; average-request models break under variance.",
+   "baseline": "Cache-blind load balancing with global/average admission.",
+   "success_criteria": "Hit rate and avoided prefill; TTFT by class under burst; failover recovery time/behaviour; load skew bounds",
+   "diagnostics": "Hit rate, prefill work, queueing by class; primary/secondary load distribution",
+   "fallback": "Cache-blind or load-aware cache-aware routing; loosen budgets if utilization loss dominates.",
+   "confidence": "low",
+   "evidence_notes": "Kimi K3 §5.4.3 (no hit/latency table; worked numbers illustrative); CacheRoute independent system with upside + counterexamples + shadow-replay recommendation."
+  },
+  "relationships": [
+   {
+    "to": 56,
+    "type": "benefits_from",
+    "scope": "Prefix-cache value in hybrid serving",
+    "conditions": "Hybrid recurrent model where prefix reuse requires joint state restore (56).",
+    "rationale": "Affinity value depends on a reusable prefix actually existing; 56 determines when hybrid prefixes are reusable/restorable. For pure KV models the dependency is generic prefix caching, not 56 specifically.",
+    "evidence_status": "inferred",
+    "evidence_refs": "technique_ids:56,58"
+   }
+  ]
+ },
+ {
+  "id": 59,
+  "primary_group": "serving-state-topology",
+  "secondary_groups": [
+   "backbone-moe-stability",
+   "kernels-compiler-bottlenecks"
+  ],
+  "stages": [
+   {
+    "stage": "feasibility-exploration",
+    "role": "decide"
+   },
+   {
+    "stage": "serving-validation",
+    "role": "implement"
+   },
+   {
+    "stage": "final-comparison-release",
+    "role": "validate"
+   }
+  ],
+  "guidance": {
+   "problem": "Colocated decode forces attention and MoE FFN to share batch/parallel config though they saturate differently; FFN experts see too few tokens to amortize weight reads.",
+   "mechanism": "Separate attention and FFN device pools linked by micro-batch pipelining; small attention micro-batches aggregate into larger expert batches, tuned by arithmetic-intensity/combine-throughput model.",
+   "decision_changed": "Colocated vs disaggregated attention/FFN pools and their relative provisioning/micro-batch sizes.",
+   "applicability": "MoE decode with sharp attention/FFN batch asymmetry; FFN far from compute saturation (weight-bandwidth-bound); Interconnect can absorb micro-batch pipeline + combine traffic",
+   "skip_reasons": "Wide EP already supplies enough tokens/expert; Combine is bottleneck; Extra pool capacity costs more than overlap/batch gain; Attention micro-batches pushed below efficient saturation",
+   "required_capabilities": "Two-pool provisioning; micro-batch pipelining across pools; fused shared-expert aggregation; reduced-precision combine transport; intensity/crossover modelling",
+   "inputs": "Per-rank micro-batch size; tokens/expert target; expert/attention stage times and combine bandwidth",
+   "implementation": "Aggregate tokens from many attention ranks into fewer EP groups for FFN; Fuse shared-expert inputs across micro-batches; tune within flat memory-bound region; Choose EP degree by weight-read vs combine crossover, not max width",
+   "outputs": "Higher tokens/expert and batch amortization without enlarging attention batch or expert group",
+   "benefits": "Independent studies report gains/feasibility under SLOs on some models; null/matched results on others—hardware/workload dependent",
+   "costs": "Extra pools, pipeline bubbles, cross-pool communication, load balancing; devices diverted to experts",
+   "failure_modes": "Combine throughput caps usable aggregation; Smaller attention batches lose attention efficiency; Analytical curves mistaken for measurements",
+   "sensitivity": "Very sensitive to tokens/expert vs half-saturation point, EP degree, interconnect, precision of combine, and speculative decoding interaction.",
+   "baseline": "Colocated attention+FFN with wide expert parallelism (e.g. best vLLM wide-EP in FastAFD).",
+   "success_criteria": "End-to-end throughput under TTFT/TPOT SLOs vs colocated/wide-EP; tokens/expert and stage times; utilization of both pools",
+   "diagnostics": "FFN intensity point; combine bytes/time; pipeline bubble share; per-pool idle time",
+   "fallback": "Colocated decode with wide EP; token-centric kernels (54) if FFN stays in tiny-token regime.",
+   "confidence": "medium",
+   "evidence_notes": "MiniMax M4 §3.3.3 (model + EP choice, no end-to-end AFD speedup; Fig.12 analytical); FastAFD and disaggregation design-space studies with mixed results."
+  },
+  "relationships": []
+ },
+ {
+  "id": 60,
+  "primary_group": "kernels-compiler-bottlenecks",
+  "secondary_groups": [
+   "evaluation-quality-transfer-cost"
+  ],
+  "stages": [
+   {
+    "stage": "prototype-infrastructure",
+    "role": "decide"
+   },
+   {
+    "stage": "small-controlled-studies",
+    "role": "validate"
+   },
+   {
+    "stage": "serving-validation",
+    "role": "validate"
+   }
+  ],
+  "guidance": {
+   "problem": "Under sustained power limits, frequency is shared pipeline state: power-hungry kernels throttle later attention/expert/comm kernels, so isolated kernel speed misleads.",
+   "mechanism": "Minimize energy via lower memory traffic/layout/reuse in power-heavy ops, preserve frequency headroom for critical-path successors, and throttle concurrent non-critical streams; evaluate whole-stage with interleaved A-B-B-A ordering.",
+   "decision_changed": "Fastest isolated kernel vs locally-neutral power-shaped kernel that speeds downstream stages.",
+   "applicability": "Sustained prefill/training hits accelerator power cap before compute roofline; Multi-layer/multi-stream pipelines; Frequency telemetry available",
+   "skip_reasons": "Not power-limited (compute/memory roofline first); Kernel time insensitive to frequency; Measurement cannot control thermal/frequency history",
+   "required_capabilities": "Power/frequency profiling per kernel/stage; traffic-reducing kernel variants; pipeline-level A/B with interleaving; stream utilization control",
+   "inputs": "Per-kernel power/frequency traces; downstream stage latencies; workload batch/context",
+   "implementation": "Reduce off-chip traffic/energy in projections; verify downstream recovery outweighs local cost; When comm is critical path, cap concurrent compute stream power instead of serializing; Revalidate per SKU/workload",
+   "outputs": "Lower stage/end-to-end latency under power cap despite possible local slowdown",
+   "benefits": "M4 reports downstream acceleration from power shaping and multi-layer latency reduction (deployment-specific, accelerator/batch/context unstated)",
+   "costs": "Possible local kernel slowdown; profiling and tuning effort per SKU",
+   "failure_modes": "Explicit resource limiting/serialization causing large regressions (reported worse than hardware frequency mgmt); Shifting power burden to successor kernels; Thermal-history confounding measurements",
+   "sensitivity": "Highly SKU-, thermal-, and workload-specific; depends on power exponent and whether kernels are compute/memory/comm-bound.",
+   "baseline": "Isolated kernel latency optimization ignoring frequency externalities; explicit throttling/serialization.",
+   "success_criteria": "Full-stage latency under sustained load; downstream frequency recovery; energy/op",
+   "diagnostics": "Frequency by layer/kernel over time; power draw; A-B-B-A interleaved stage times",
+   "fallback": "Hardware-managed frequency with unshaped kernels; DVFS clock selection where available.",
+   "confidence": "low",
+   "evidence_notes": "MiniMax M4 §3.3.4 (specifics unstated); DeepSeek-V4 observation; external kernel-DVFS study is different lever/workload and does not validate M4 result."
+  },
+  "relationships": [
+   {
+    "to": 53,
+    "type": "benefits_from",
+    "scope": "Kernel selection under power cap",
+    "conditions": "Fused/traffic-reduced kernels evaluated at sustained power limit.",
+    "rationale": "53's traffic reduction may also cut energy; 60 requires measuring downstream frequency effects before adopting any kernel variant. No reported joint experiment—measurement guidance only.",
+    "evidence_status": "inferred",
+    "evidence_refs": "technique_ids:53,60"
+   }
+  ]
+ },
+ {
+  "id": 61,
+  "primary_group": "kernels-compiler-bottlenecks",
+  "secondary_groups": [
+   "serving-state-topology"
+  ],
+  "stages": [
+   {
+    "stage": "feasibility-exploration",
+    "role": "decide"
+   },
+   {
+    "stage": "prototype-infrastructure",
+    "role": "implement"
+   },
+   {
+    "stage": "serving-validation",
+    "role": "validate"
+   }
+  ],
+  "guidance": {
+   "problem": "At batch 1, per-layer kernel launches and separate collectives dominate decode; host scheduling/synchronization per layer cannot be amortized.",
+   "mechanism": "Persistent one-workgroup-per-CU kernels chained via captured graphs and early dependent launches; producers stream weights/KV via bulk copy and push epoch-tagged in-kernel TP records (reduce-scatter/all-gather) directly to peer arenas.",
+   "decision_changed": "Ordinary per-layer launches + collective library vs persistent megakernel chain with in-kernel communication.",
+   "applicability": "Small-batch/interactive decode where per-request token rate matters; Many layers, weight/KV traffic dominates; Fast interconnect makes fine-grained records cheap; Workgroups can remain resident",
+   "skip_reasons": "Large batch already amortizes launches; Register/shared-memory prevents residency; Dynamic shapes force frequent graph recapture; Interconnect slow relative to index/comm work",
+   "required_capabilities": "Persistent kernel/grid design; producer-consumer bulk-copy streaming; in-kernel TP collectives via tagged records/single-copy-atomic loads; captured graph replay; explicit memory ordering/liveness",
+   "inputs": "Weights and KV blocks; TP rank slices; epoch-tagged peer arenas",
+   "implementation": "Keep one workgroup per CU resident per phase; no host sync between layers; Consumer waits on predecessor tag just before triggering successor (early dependent launch; correctness must not depend on early launch); Manage epoch tags as validity + flow control",
+   "outputs": "Layer chain executed without per-layer host launches/collective round trips through HBM",
+   "benefits": "Removes launch gaps and partial-sum HBM round trips; whole-stack M4 operating point reported but megakernel not ablated",
+   "costs": "High kernel complexity; stragglers idle resident CUs (no scheduler replacement); correctness burden for ordering/liveness",
+   "failure_modes": "Missed/reused epoch = wrong data read as valid; Load imbalance strands compute units; PDL-style early launch assumed for correctness",
+   "sensitivity": "Sensitive to batch=1/small regime, layer count, residency limits, interconnect, and shape stability.",
+   "baseline": "Per-layer launched kernels (attention+MoE per layer) with separate collective calls.",
+   "success_criteria": "Per-layer gaps and launch count; achieved bandwidth/occupancy; end-to-end per-request token rate vs baseline stack",
+   "diagnostics": "Workgroup occupancy/residency; tag wait times; graph replay overhead; straggler idle share",
+   "fallback": "Conventional launched kernels + collective library; CUDA graphs without persistence.",
+   "confidence": "low",
+   "evidence_notes": "MiniMax M4 §3.3.5/Fig.13 + §1 Fig.1b (whole-stack, no megakernel ablation); CUDA PDL docs as closest mechanism (M4 does not name API); NVIDIA launch-overhead blog from different GPU/workload."
+  },
+  "relationships": [
+   {
+    "to": 62,
+    "type": "complements",
+    "scope": "Persistent decode chain",
+    "conditions": "62 deployed inside 61's megakernel execution model.",
+    "rationale": "62's rank-0 publishing/prefetch relies on 61's persistent kernels, peer arenas, and epoch-tagged records.",
+    "evidence_status": "reported",
+    "evidence_refs": "technique_ids:61,62"
+   }
+  ]
+ },
+ {
+  "id": 62,
+  "primary_group": "serving-state-topology",
+  "secondary_groups": [
+   "attention-position-longrange",
+   "kernels-compiler-bottlenecks"
+  ],
+  "stages": [
+   {
+    "stage": "prototype-infrastructure",
+    "role": "implement"
+   },
+   {
+    "stage": "small-controlled-studies",
+    "role": "validate"
+   },
+   {
+    "stage": "serving-validation",
+    "role": "implement"
+   }
+  ],
+  "guidance": {
+   "problem": "Indexer selection serializes persistent decode pipeline even with two-layer lookahead slack, delaying KV prefetch for main attention.",
+   "mechanism": "Dedicate rank 0 of 8-way TP group to index branch for all layers; it publishes selected block IDs to attention ranks' arenas ahead of use so producers prefetch while consumers project current token.",
+   "decision_changed": "Share ranks for index+main vs sacrifice one rank's main-branch capacity for off-critical-path indexing.",
+   "applicability": "Two-branch sparse attention with 2-layer lookahead; Small-batch persistent decode (61); Fast cross-rank record passing; Latency > peak aggregate throughput",
+   "skip_reasons": "Throughput-oriented serving needing all ranks for main branch; Indexer cheap vs attention; Slow record transfer; First layers dominate (no lookahead residual yet)",
+   "required_capabilities": "Asymmetric rank roles (1 index + 7 main in reported config); residual ring buffers and epoch ordering; direct block-ID record publishing to peer arenas; rebalanced main weight/KV footprints (details unpublished)",
+   "inputs": "Residual x'_{n-2} (available to rank 0 during layer n); compressed index cache; selected-block arena slots",
+   "implementation": "Rank 0 normalizes/projects/quantizes index keys from ring, runs exact top-k selection on otherwise-idle MoE-side workgroups; Push block IDs for layer n+1 into attention ranks before their kernel starts; Layers 0-1 still select on critical path",
+   "outputs": "Main attention producers prefetch selected KV during current-token projection",
+   "benefits": "Removes index selection/KV loading from critical path from layer 2 onward (timeline only; no isolated latency in §3.3.5)",
+   "costs": "One rank removed from main branch; capacity rebalancing unknown; residual/epoch correctness risk",
+   "failure_modes": "Stale/misordered residual changes selected set (exact selection, wrong inputs); Bad selection propagates to main attention; Rank 0 underutilized when indexer cheap",
+   "sensitivity": "Sensitive to indexer cost share, lookahead slack actually usable, interconnect record latency, and TP rebalancing.",
+   "baseline": "Indexer shared/colocated on main TP ranks; related standalone group placement is 52.",
+   "success_criteria": "Indexer time and block-ID publish latency; prefetch hit/timeliness; main-branch idle time; end-to-end latency vs shared-rank variant",
+   "diagnostics": "Rank 0 utilization; publish-to-consume lag; prefetch completeness at attention start",
+   "fallback": "52 standalone device-group placement or colocated indexer.",
+   "confidence": "low",
+   "evidence_notes": "MiniMax M4 §3.3.5 Fig.13 (B=1 timeline, no isolated number); §3.3.1 standalone figure is supporting evidence for related placement, not this ablation."
+  },
+  "relationships": [
+   {
+    "to": 61,
+    "type": "benefits_from",
+    "scope": "Fast MegaEngine persistent decode pipeline",
+    "conditions": "62's dedicated indexer rank operates inside 61's persistent chain.",
+    "rationale": "62 is a component placement within 61's execution model (rank 0 index, ranks 1-7 main); 61 describes the chain it plugs into.",
+    "evidence_status": "reported",
+    "evidence_refs": "technique_ids:61,62"
+   }
+  ]
+ },
+ {
+  "id": 63,
+  "primary_group": "sft-tasks-verifiers",
+  "secondary_groups": [
+   "policy-reward-reasoning-budget",
+   "rollouts-sandboxes-async"
+  ],
+  "stages": [
+   {
+    "stage": "baseline-evaluation-setup",
+    "role": "decide"
+   },
+   {
+    "stage": "small-controlled-studies",
+    "role": "validate"
+   },
+   {
+    "stage": "post-training",
+    "role": "implement"
+   }
+  ],
+  "guidance": {
+   "problem": "Raw agent trajectories contain toxic/low-quality/duplicated/contaminated data and locally bad turns that poison SFT/RL if kept or waste useful context if deleted wholesale.",
+   "mechanism": "Filter, deduplicate, decontaminate, and refine at trajectory+turn level; mask bad turns' loss while retaining context (or drop trajectory if invalidated); rebalance mixture with per-stage counters. Runtime counterpart: mask timeout/limit losses, negative advantage only for malformed tokens.",
+   "decision_changed": "Dataset inclusion/masking and reward shaping rules before training.",
+   "applicability": "Agent SFT/RL trajectory corpora (SWE/terminal patterns); Imperfect rollouts with locally valid continuations; Benchmark decontamination required",
+   "skip_reasons": "Cleaning rules would bias corpus to short/easy/clean styles; Bad turn causes later failure (masking teaches recovery from untaken action); No held-out/audit capacity to detect distribution drift",
+   "required_capabilities": "Trajectory analyzers (submission integrity, forbidden ops, thrashing, exploration-only, malformed tool calls, debug artifacts, no verification); exact+fuzzy dedup; benchmark overlap decontamination; turn-level loss masks; per-stage/domain retention counters",
+   "inputs": "Raw trajectories with turns/tool calls; benchmark sets for overlap checks; task/domain/harness labels",
+   "implementation": "Dedup before decontamination; mask before packing; Rewrite usable low-quality segments; keep context of masked turns; Track removals/masks by stage; rebalance domains/harnesses that shrink",
+   "outputs": "Cleaned mixture with turn masks and coverage accounting",
+   "benefits": "Salvages useful parts of imperfect interactions and prevents unfinished trajectories teaching incomplete behaviour (rules reported; per-filter causal benefit unmeasured)",
+   "costs": "Analyzer engineering; human audits; risk of corpus bias/removing legitimate rare patterns",
+   "failure_modes": "Context-distribution mismatch from masked turns; Over-broad malformed-token penalties overwhelm task reward / penalize exploration; Silent mixture drift without counters",
+   "sensitivity": "Sensitive to each filter's false-positive rate by domain/harness and to whether bad turns are local vs causal.",
+   "baseline": "Train on raw trajectories with trajectory-level loss only.",
+   "success_criteria": "Held-out performance by domain/harness before/after each rule; retention rates; audit agreement; no large-fraction loss in any slice without rebalancing",
+   "diagnostics": "Per-filter removal counts; masked-turn fraction; per-domain mixture shift",
+   "fallback": "Drop whole trajectory when bad turn invalidates continuation; loosen/remove filter with harmful bias.",
+   "confidence": "medium",
+   "evidence_notes": "MiniMax M4 §5.1/§6.2.4; Nemotron 3 Ultra §3.1.1/§3.3.2 filter list and RL masking. Dataset sizes given, no per-rule ablations."
+  },
+  "relationships": [
+   {
+    "to": 64,
+    "type": "validates",
+    "scope": "Agent trajectory data pipeline",
+    "conditions": "64 supplies trajectories; 63 cleans/masks them before training.",
+    "rationale": "64 constructs breadth/depth data; 63 is the quality gate (filter/dedup/decontaminate/mask) that data must pass.",
+    "evidence_status": "inferred",
+    "evidence_refs": "technique_ids:63,64"
+   },
+   {
+    "to": 65,
+    "type": "complements",
+    "scope": "Multi-harness training data",
+    "conditions": "Trajectories collected across harnesses (65).",
+    "rationale": "63's coverage tracking/rebalancing across harnesses prevents cleaning from silently skewing the multi-harness mixture.",
+    "evidence_status": "inferred",
+    "evidence_refs": "technique_ids:63,65"
+   }
+  ]
+ },
+ {
+  "id": 64,
+  "primary_group": "sft-tasks-verifiers",
+  "secondary_groups": [
+   "distillation-teachers",
+   "rollouts-sandboxes-async"
+  ],
+  "stages": [
+   {
+    "stage": "baseline-evaluation-setup",
+    "role": "decide"
+   },
+   {
+    "stage": "small-controlled-studies",
+    "role": "validate"
+   },
+   {
+    "stage": "context-modality-adaptation",
+    "role": "implement"
+   },
+   {
+    "stage": "post-training",
+    "role": "implement"
+   }
+  ],
+  "guidance": {
+   "problem": "Agent ability needs both broad component skills and sustained long-horizon behaviour; random/easy trajectories teach neither reliably.",
+   "mechanism": "Ladder from atomic skills (retrieval, aggregation, long-input reasoning) composed via iterative agent loop into multi-step tasks; parameterize executable environments by task/filesystem/OS across verticals; collect expert/teacher long-horizon demonstrations.",
+   "decision_changed": "Trajectory data budget allocation: breadth across domains/environments vs depth (hundreds of turns, long timeouts).",
+   "applicability": "Agentic SFT cold start before RL; Executable environments can be parameterized safely; Teacher/expert trajectories obtainable with verification",
+   "skip_reasons": "Environments unrealistic/sim-to-real drift undetected; Teacher biases/shortcuts unverified; Long trajectories crowd out per-domain signal or deployment compaction behaviour",
+   "required_capabilities": "Parameterized executable environments; teacher synthesis + multistage verification/human annotation; shared chat template with RL; difficulty/failure-based session filtering and dedup",
+   "inputs": "Atomic skill tasks; task/filesystem/OS axes; expert/teacher rollouts; real coding sessions and repos where used",
+   "implementation": "Compose primitives iteratively; vary task, filesystem, OS to avoid single-layout overfit; Serialize all trajectories through deployment template; Keep complex/failure-revealing sessions, not random easy successes; verify teachers",
+   "outputs": "Breadth+depth trajectory mixture for SFT/RL cold start",
+   "benefits": "Gives exploration priors before RL across domains/harnesses (scale examples reported; causal ablation absent)",
+   "costs": "Expensive long trajectories, sparse rewards; environment construction; teacher narrowness",
+   "failure_modes": "Model learns teacher shortcuts; Synthetic constraints mislead; Success by carrying full history fails under deployment context compaction",
+   "sensitivity": "Sensitive to task difficulty mix, horizon distribution, environment fidelity, and template/environment match to deployment.",
+   "baseline": "Single-domain/short-horizon demonstrations or final-answer-only SFT data.",
+   "success_criteria": "Performance by horizon bucket, tool count, environment, domain; held-out real-task transfer; human audit quality",
+   "diagnostics": "Per-domain/horizon coverage; trajectory length/turn distribution; teacher verification failure modes",
+   "fallback": "Reduce to verified atomic+medium-horizon tasks; add deployment-harness targeted data (65).",
+   "confidence": "low",
+   "evidence_notes": "MiniMax M4 §5.1; Kimi K3 §4.1.1; Nemotron 3 Ultra §§3.1.1/3.3.2 scale examples (no isolating ablation); DeepSeek-V4.1-Flash §5.1.1 source filtering."
+  },
+  "relationships": [
+   {
+    "to": 63,
+    "type": "precedes",
+    "scope": "Trajectory construction then cleaning",
+    "conditions": "64 generates mixture; 63 filters/masks/rebalances before training.",
+    "rationale": "Construction choices (difficulty, fidelity) determine what cleaning must catch; cleaning counters feed back into mixture design.",
+    "evidence_status": "inferred",
+    "evidence_refs": "technique_ids:63,64"
+   }
+  ]
+ },
+ {
+  "id": 65,
+  "primary_group": "rollouts-sandboxes-async",
+  "secondary_groups": [
+   "sft-tasks-verifiers"
+  ],
+  "stages": [
+   {
+    "stage": "prototype-infrastructure",
+    "role": "implement"
+   },
+   {
+    "stage": "small-controlled-studies",
+    "role": "validate"
+   },
+   {
+    "stage": "post-training",
+    "role": "implement"
+   },
+   {
+    "stage": "final-comparison-release",
+    "role": "validate"
+   }
+  ],
+  "guidance": {
+   "problem": "Single-harness training teaches harness idiosyncrasies (prompt/schemas/control/compaction) instead of transferable task skill; deployment harness may differ.",
+   "mechanism": "Train same task distribution through multiple harnesses (collected rollouts, composable white-box environment modules, or async multi-scaffold RL with normalized trajectory schema), plus targeted deployment-harness and effort-level training.",
+   "decision_changed": "Harness diversity in SFT/RL mixture and evaluation breadth vs dilution cost.",
+   "applicability": "Deployment across varying/changing harnesses; Tool schemas/prompts/compaction likely to shift; Harness onboarding/normalization feasible without distorting behaviour",
+   "skip_reasons": "Single fixed deployment harness well covered by targeted training alone; Sandbox/normalization distortion exceeds diversity benefit; Combination space creates inconsistent harness configs",
+   "required_capabilities": "Multi-harness rollout collection or gateway binding calls to training tokens/logprobs/metadata; sandbox/worker separation for long-lived rollouts; per-harness evaluation with versions/settings; effort-level conditioning",
+   "inputs": "Tasks across harnesses; harness configs (prompts, tools, retry/termination, compaction); deployment harness target",
+   "implementation": "Mix external + native harness rollouts; mask auxiliary/compaction calls where appropriate; Compose harnesses from validated modules or normalize heterogeneous rollouts to common schema; Report per-harness scores with version, prompt, context limit, tools, retry policy; treat new harnesses as held-out",
+   "outputs": "Policy robust (not invariant) across harnesses, with targeted deployment competence",
+   "benefits": "Reduces single-protocol dependence; multi-scaffold RL shown to scale in DeepSeek report (diversity-alone causality not isolated)",
+   "costs": "Data/sandbox/normalization engineering; extra eval runs; dilution of harness-specific competence",
+   "failure_modes": "Large residual harness sensitivity despite diversity (reported); High average hides catastrophic deployment-harness regression; Module combos internally inconsistent",
+   "sensitivity": "Sensitive to harness coverage vs deployment, version drift, effort/budget settings, and eval protocol completeness.",
+   "baseline": "Single-harness SFT/RL; also targeted deployment-harness-only training as narrower baseline.",
+   "success_criteria": "Per-harness pass rates (worst-harness, not just mean); held-out new-harness transfer; deployment harness at production effort/budget",
+   "diagnostics": "Score spread across harnesses/versions; rollout normalization fidelity; compaction behaviour differences",
+   "fallback": "Targeted deployment-harness training on broad base; revert harness that dilutes without robustness gain.",
+   "confidence": "medium",
+   "evidence_notes": "MiniMax M4 §§5.1/6.2.4/6.4.4; Kimi K3 §4.2.1; DeepSeek-V4.1-Flash §5.1.2 Fig.8 (approximate, merged-checkpoint restarts); Nemotron App.A.2 residual sensitivity. Hypothesis grouped 63-66 as SFT; 65 primary is rollouts/harness infrastructure."
+  },
+  "relationships": [
+   {
+    "to": 66,
+    "type": "complements",
+    "scope": "Standardized tasks run across harnesses",
+    "conditions": "66 supplies Query/World/Verifier triplet; 65 varies scaffold executing it.",
+    "rationale": "Triplet standardizes task/grading while harness diversity varies interface/control—orthogonal axes of agent training.",
+    "evidence_status": "inferred",
+    "evidence_refs": "technique_ids:65,66"
+   }
+  ]
+ },
+ {
+  "id": 66,
+  "primary_group": "sft-tasks-verifiers",
+  "secondary_groups": [
+   "policy-reward-reasoning-budget",
+   "rollouts-sandboxes-async"
+  ],
+  "stages": [
+   {
+    "stage": "baseline-evaluation-setup",
+    "role": "decide"
+   },
+   {
+    "stage": "prototype-infrastructure",
+    "role": "implement"
+   },
+   {
+    "stage": "small-controlled-studies",
+    "role": "validate"
+   },
+   {
+    "stage": "post-training",
+    "role": "implement"
+   }
+  ],
+  "guidance": {
+   "problem": "Ad-hoc benchmark scripts entangle prompt, environment, and grading, making RL tasks non-reproducible, unauditable, and hard to scale across domains.",
+   "mechanism": "Package each task as solution-agnostic Query + reproducible World + hidden Verifier; rollout loop swaps worlds/verifiers unchanged; lifecycle re-audit as policies strengthen.",
+   "decision_changed": "Task representation and grading interface for RL data at scale.",
+   "applicability": "Many-domain RL tasks sharing rollout infra; Executable/rubric grading of final state possible; Containers/snapshots/desktops/services reproducible",
+   "skip_reasons": "Outcome cannot be verified from final state/deliverable; World cannot be reset/reproduced reliably; Rubric uncalibrated against human judgement",
+   "required_capabilities": "Fixed package layout (instruction, environment image, tests/verifier, guarded artifacts); isolated world snapshots; hidden + public diagnostic verifiers; provenance/audit records (author, image digest, verifier version)",
+   "inputs": "User objective + acceptance criteria (no reference solution leakage); starting files/tools/services; grading tests/assertions/rubric",
+   "implementation": "Policy sees query+world, not verifier tests; base environment fixed while verifier refined; Grade final environment state, not self-reported completion; Pair public diagnostics with hidden held-out verifier; limit submissions/penalize hacking; Re-audit tasks each RL run as trajectories reveal weak/exploitable verifiers",
+   "outputs": "Auditable, swappable RL tasks with reproducible rewards",
+   "benefits": "Scales task authoring across coding/cowork/desktop/security; makes retire/repair of tasks local (format reports; single-task result not general proof)",
+   "costs": "World reproducibility/sanitization; verifier authoring/calibration; debugging harder with hidden tests",
+   "failure_modes": "Spec-verifier gap: rejects valid or rewards reference patch/style; Verifier leaks via world traces/secrets; Dependency/network drift changes task; Verifier becomes exploitable as policy improves",
+   "sensitivity": "Sensitive to query specificity, verifier brittleness, world fidelity, and reward-hacking pressure under optimization.",
+   "baseline": "Entangled benchmark scripts with prompt-specific grading in rollout loop.",
+   "success_criteria": "Task audit pass (difficulty + correctness of all three parts); reward reproducibility on reset; held-out verifier agreement; hacking incidents",
+   "diagnostics": "Verifier version/image digest provenance; public-vs-hidden score gap; per-task trajectory re-audit outcomes",
+   "fallback": "Public diagnostic verifier only for debugging; retire/repair triplet rather than editing world to pass.",
+   "confidence": "medium",
+   "evidence_notes": "MiniMax M4 §6.1 Harbor/MSynth; Kimi K3 §4.2.6 autonomous execution tasks (one-task result); DeepSeek-V4.1-Flash §5.1 quality contract + lifecycle monitoring."
+  },
+  "relationships": [
+   {
+    "to": 64,
+    "type": "validates",
+    "scope": "Trajectory/task quality",
+    "conditions": "64-generated tasks packaged as triplets.",
+    "rationale": "Verifier outcomes and lifecycle re-audits supply evidence whether constructed tasks are non-trivial and correct.",
+    "evidence_status": "inferred",
+    "evidence_refs": "technique_ids:64,66"
+   },
+   {
+    "to": 65,
+    "type": "requires",
+    "scope": "Task execution across scaffolds",
+    "conditions": "Same standardized tasks trained/evaluated under multiple harnesses.",
+    "rationale": "66's shared rollout/grading interface is what makes swapping worlds, verifiers, and (via 65) harnesses practical; recorded as requires for planner sequencing, though a single-harness triplet deployment does not logically require 65.",
+    "evidence_status": "inferred",
+    "evidence_refs": "technique_ids:65,66"
+   }
+  ]
+ }
+]

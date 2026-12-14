@@ -23,6 +23,10 @@ from search_techniques import (  # noqa: E402
     DATABASE, MODEL_DIR, MODEL_FILE, ROOT, SOURCE_FILTER, Embedder,
     citation_rows, search_bm25, search_semantic,
 )
+try:
+    import planner as _planner
+except Exception:  # planning optional if module absent
+    _planner = None
 
 
 def has_embedding_dependencies():
@@ -96,15 +100,30 @@ def catalog(db, semantic):
         ORDER BY c.id
     """)]
     total = db.execute("SELECT COUNT(*) FROM techniques").fetchone()[0]
-    return {
+    result = {
         "total": total,
         "sources": sources,
         "categories": categories,
         "semantic": semantic,
     }
+    # Additive planning catalog (v3); absent on pre-migration databases.
+    try:
+        result["decision_groups"] = [dict(r) for r in db.execute(
+            "SELECT g.slug,g.name,g.description,g.inclusion,g.ordinal,COUNT(tg.technique_id) AS count FROM decision_groups g LEFT JOIN technique_groups tg ON tg.group_id=g.id AND tg.is_primary=1 GROUP BY g.id ORDER BY g.ordinal")]
+        result["lifecycle_stages"] = [dict(r) for r in db.execute(
+            "SELECT slug,name,description,ordinal FROM lifecycle_stages ORDER BY ordinal")]
+        result["relationship_types"] = [dict(r) for r in db.execute(
+            "SELECT slug,name,symmetric,description FROM relationship_types ORDER BY slug")]
+        mv = db.execute("SELECT value FROM planning_meta WHERE key='mapping_version'").fetchone()
+        result["mapping_version"] = int(mv[0]) if mv else None
+        result["relationships_count"] = db.execute("SELECT COUNT(*) FROM technique_relationships").fetchone()[0]
+    except Exception:
+        result["decision_groups"] = []; result["lifecycle_stages"] = []; result["relationship_types"] = []
+        result["mapping_version"] = None; result["relationships_count"] = 0
+    return result
 
 
-def list_techniques(db, server, query, source, category, mode, sort):
+def list_techniques(db, server, query, source, category, mode, sort, decision_group=None, lifecycle_stage=None):
     if mode not in ("keyword", "semantic") or sort not in ("relevance", "title"):
         raise RequestError(HTTPStatus.BAD_REQUEST, "Unknown search mode or sort order.")
     if len(query) > 1000:
@@ -115,6 +134,13 @@ def list_techniques(db, server, query, source, category, mode, sort):
         ).fetchone()
         if found is None:
             raise RequestError(HTTPStatus.BAD_REQUEST, "Unknown category.")
+    _has_planning = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='decision_groups'").fetchone()
+    if decision_group:
+        if not _has_planning or not db.execute("SELECT 1 FROM decision_groups WHERE slug=?", (decision_group,)).fetchone():
+            raise RequestError(HTTPStatus.BAD_REQUEST, "Unknown decision group.")
+    if lifecycle_stage:
+        if not _has_planning or not db.execute("SELECT 1 FROM lifecycle_stages WHERE slug=?", (lifecycle_stage,)).fetchone():
+            raise RequestError(HTTPStatus.BAD_REQUEST, "Unknown lifecycle stage.")
 
     if query:
         total = db.execute("SELECT COUNT(*) FROM techniques").fetchone()[0]
@@ -149,6 +175,12 @@ def list_techniques(db, server, query, source, category, mode, sort):
             result for result in results
             if any(item["slug"] == category for item in result["categories"])
         ]
+    if decision_group or lifecycle_stage:
+        _gids = {r[0] for r in db.execute("SELECT technique_id FROM technique_groups tg JOIN decision_groups g ON g.id=tg.group_id WHERE g.slug=?", (decision_group,))} if decision_group else None
+        _sids = {r[0] for r in db.execute("SELECT technique_id FROM technique_stages ts JOIN lifecycle_stages st ON st.id=ts.stage_id WHERE st.slug=?", (lifecycle_stage,))} if lifecycle_stage else None
+        # embed ids temporarily: results lack id (popped); map via slug
+        _slug2id = {r["slug"]: r["id"] for r in db.execute("SELECT id,slug FROM techniques")}
+        results = [r for r in results if (_gids is None or _slug2id.get(r["slug"]) in _gids) and (_sids is None or _slug2id.get(r["slug"]) in _sids)]
 
     if not query or sort == "title":
         results.sort(key=lambda row: (row["title"].casefold(), row["slug"]))
@@ -245,7 +277,8 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json(list_techniques(
                         db, self.server, param("q").strip(), param("source") or None,
                         param("category").strip() or None, param("mode", "keyword"),
-                        param("sort", "relevance"),
+                        param("sort", "relevance"), param("decision_group").strip() or None,
+                        param("lifecycle_stage").strip() or None,
                     ))
                 elif request.path == "/api/technique":
                     self.send_json(self.technique(db, param("slug")))
@@ -264,6 +297,38 @@ class Handler(BaseHTTPRequestHandler):
             self.log_error("%s", error)
             self.send_json({"error": "The server could not complete this request. Check the server console."},
                            status=HTTPStatus.INTERNAL_SERVER_ERROR)
+
+    def do_POST(self):
+        request = urlsplit(self.path)
+        try:
+            if request.path != "/api/plan":
+                raise RequestError(HTTPStatus.NOT_FOUND, "Page not found.")
+            length = int(self.headers.get("Content-Length") or 0)
+            if length <= 0 or length > 262144:
+                raise RequestError(HTTPStatus.BAD_REQUEST, "Request body must be a JSON object under 256 KiB.")
+            raw = self.rfile.read(length)
+            try:
+                spec = json.loads(raw.decode("utf-8"))
+            except Exception:
+                raise RequestError(HTTPStatus.BAD_REQUEST, "Malformed JSON body.")
+            if _planner is None:
+                raise RequestError(HTTPStatus.SERVICE_UNAVAILABLE, "Planner module unavailable.")
+            with closing(sqlite3.connect(f"{DATABASE.as_uri()}?mode=ro", uri=True)) as db:
+                db.row_factory = sqlite3.Row
+                catalog = _planner.load_catalog(db)
+            try:
+                result = _planner.plan(spec, catalog)
+            except _planner.SpecError as error:
+                self.send_json({"error": "Invalid specification.", "errors": error.errors}, status=HTTPStatus.BAD_REQUEST)
+                return
+            self.send_json(result)
+        except RequestError as error:
+            self.send_json({"error": str(error)}, status=error.status)
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        except Exception as error:
+            self.log_error("%s", error)
+            self.send_json({"error": "The server could not complete this request. Check the server console."}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
 
     def technique(self, db, slug):
         row = db.execute(
@@ -285,7 +350,45 @@ class Handler(BaseHTTPRequestHandler):
                 citation["reader_url"] = f"/api/source?{params}"
             elif citation["format"] == "pdf":
                 citation["reader_url"] = pdf_url(citation["source_path"], citation["anchor_page"])
-        return {**dict(row), "categories": categories, "sources": citations}
+        payload = {**dict(row), "categories": categories, "sources": citations}
+        try:
+            grows = [dict(r) for r in db.execute("""
+                SELECT g.slug,g.name,tg.is_primary FROM technique_groups tg
+                JOIN decision_groups g ON g.id=tg.group_id WHERE tg.technique_id=?
+                ORDER BY tg.is_primary DESC, g.slug""", (row["id"],))]
+            payload["decision_groups"] = [{"slug": g["slug"], "name": g["name"], "is_primary": bool(g["is_primary"])} for g in grows]
+            payload["primary_decision_group"] = next((g["slug"] for g in grows if g["is_primary"]), None)
+            payload["lifecycle_stages"] = [{"stage": r["slug"], "role": r["role"], "name": r["name"]} for r in db.execute("""
+                SELECT s.slug,s.name,ts.role FROM technique_stages ts JOIN lifecycle_stages s ON s.id=ts.stage_id
+                WHERE ts.technique_id=? ORDER BY s.ordinal, ts.role""", (row["id"],))]
+            grow = db.execute("SELECT * FROM technique_guidance WHERE technique_id=?", (row["id"],)).fetchone()
+            payload["planning_guidance"] = {k: grow[k] for k in grow.keys() if k != "technique_id"} if grow else None
+            def _edge(r, direction):
+                return {"direction": direction, "technique_id": r["other_id"], "slug": r["other_slug"], "title": r["other_title"],
+                        "type": r["rel_type"], "scope": r["scope"], "conditions": r["conditions"], "rationale": r["rationale"],
+                        "evidence_status": r["evidence_status"], "evidence_refs": r["evidence_refs"]}
+            payload["relationships_out"] = [_edge(r, "outgoing") for r in db.execute("""
+                SELECT t.id other_id,t.slug other_slug,t.title other_title,tr.rel_type,tr.scope,tr.conditions,tr.rationale,tr.evidence_status,tr.evidence_refs
+                FROM technique_relationships tr JOIN techniques t ON t.id=tr.to_technique_id
+                WHERE tr.from_technique_id=? ORDER BY tr.rel_type,t.id""", (row["id"],))]
+            payload["relationships_in"] = [_edge(r, "incoming") for r in db.execute("""
+                SELECT t.id other_id,t.slug other_slug,t.title other_title,tr.rel_type,tr.scope,tr.conditions,tr.rationale,tr.evidence_status,tr.evidence_refs
+                FROM technique_relationships tr JOIN techniques t ON t.id=tr.from_technique_id
+                WHERE tr.to_technique_id=? ORDER BY tr.rel_type,t.id""", (row["id"],))]
+            # expand symmetric incoming/outgoing mirrors for discoverability
+            sym={"alternative_to","conflicts_with","complements"}
+            extra=[]
+            for e in payload["relationships_out"]:
+                if e["type"] in sym: extra.append({**e,"direction":"incoming_symmetric"})
+            payload["relationships_in"] += extra
+            extra2=[]
+            for e in payload["relationships_in"]:
+                if e["type"] in sym and e["direction"]=="incoming": extra2.append({**e,"direction":"outgoing_symmetric"})
+            payload["relationships_out"] += extra2
+        except Exception:
+            payload.setdefault("decision_groups", []); payload.setdefault("lifecycle_stages", [])
+            payload.setdefault("planning_guidance", None); payload.setdefault("relationships_out", []); payload.setdefault("relationships_in", [])
+        return payload
 
     def source(self, db, source_path, anchor):
         row, path = local_source(db, source_path)

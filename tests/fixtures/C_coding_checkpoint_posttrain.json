@@ -1,0 +1,25 @@
+{
+ "intended_use": "coding agent post-training",
+ "starting_point": "post_training",
+ "architecture_frozen": true,
+ "existing_model": {
+  "name": "coding-checkpoint"
+ },
+ "modalities": [
+  "text"
+ ],
+ "target_capabilities": [
+  "coding"
+ ],
+ "serving_hardware": {
+  "device_count": 4,
+  "memory_gib_per_device": 80
+ },
+ "target_precision": "bf16",
+ "evaluation_suites": [
+  "held-out coding tasks"
+ ],
+ "quality_floors": {
+  "verified_task_completion": "no regression vs checkpoint"
+ }
+}

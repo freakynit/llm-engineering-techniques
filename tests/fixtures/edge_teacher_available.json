@@ -1,0 +1,21 @@
+{
+ "intended_use": "distillation student improvement",
+ "starting_point": "post_training",
+ "architecture": "dense",
+ "total_parameters_billions": 3,
+ "active_parameters_billions": 3,
+ "target_precision": "bf16",
+ "modalities": [
+  "text"
+ ],
+ "serving_hardware": {
+  "device_count": 2,
+  "memory_gib_per_device": 40
+ },
+ "evaluation_suites": [
+  "dev tasks"
+ ],
+ "required_technique_ids": [
+  81
+ ]
+}

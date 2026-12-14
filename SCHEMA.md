@@ -1,6 +1,6 @@
 # Techniques database schema
 
-`techniques.sqlite3` uses schema version 2 (`PRAGMA user_version`). It stores technique text, embeddings, source citations, and category assignments. Report citations link to Markdown sections in `source-1/`, `source-2/`, and `source-3/` using project-relative paths. The companion PDFs are available in those folders for reading and page lookup. Use SQLite with FTS5 and JSON support. The category vocabulary and assignment rules are defined in `CATEGORIZATION.md`.
+`techniques.sqlite3` uses schema version 3 (`PRAGMA user_version = 3`): the version 2 tables documented below plus the planning tables in [Planning schema v3](#planning-schema-v3-additive-pragma-user_version--3). It stores technique text, embeddings, source citations, and category assignments. Report citations link to Markdown sections in `source-1/`, `source-2/`, `source-2.5/`, `source-3/`, `source-4/`, and `source-5/` (plus the `source-6/` PDF and web URLs for later sources) using project-relative paths. The companion PDFs are available in those folders for reading and page lookup. Use SQLite with FTS5 and JSON support. The category vocabulary and assignment rules are defined in `AGENTS.md`.
 
 ## Tables and columns
 
@@ -61,7 +61,7 @@ A citation to Kimi K3 §6.2.1, Tables 3–4, and pp. 28–30 uses `source-2/Kimi
 
 ### `categories`
 
-One row per category. The vocabulary is defined in `CATEGORIZATION.md`; this table stores each category's stable key and display name.
+One row per category. The vocabulary is defined in `AGENTS.md`; this table stores each category's stable key and display name.
 
 | Column | Type | Contents |
 | --- | --- | --- |
@@ -69,7 +69,7 @@ One row per category. The vocabulary is defined in `CATEGORIZATION.md`; this tab
 | `slug` | TEXT, unique | Stable kebab-case key such as `attention-sequence`. Use this in queries and application code. Do not rename an existing slug when its display name changes. |
 | `name` | TEXT | Display name such as `Attention & Sequence Modeling`. |
 
-All columns are required. Add a category only after documenting it in `CATEGORIZATION.md`.
+All columns are required. Add a category only after documenting it in `AGENTS.md`.
 
 ### `technique_categories`
 
@@ -83,7 +83,7 @@ One row per technique-category assignment. A technique should have one to five c
 
 The `CHECK` constraint on `ordinal` limits it to 1 through 5. The `technique_categories_max_five` and `technique_categories_max_five_update` triggers reject a sixth assignment and reject moving an assignment into a technique that already has five categories. The `technique_categories_by_category` index covers `(category_id, technique_id)`. The primary key covers lookup by technique. The triggers enforce the upper bound; the database does not require a minimum, so a categorization pass must ensure every technique has at least one category.
 
-Category rows are not derived from `techniques.md`. `search_techniques.py build` creates these tables empty, and a rebuild replaces the database file. Preserve or reapply category assignments when rebuilding.
+Category rows are not derived from `techniques.md`. `search_techniques.py build` recreates a version 2 database from scratch, so a rebuild replaces the database file and drops every category assignment *and* all schema-v3 planning tables, guidance, groups, stages, and relationships. After any rebuild, reapply category assignments and re-run `planning_migrate.py apply` followed by `planning_migrate.py export`, or extend `build` to carry both over.
 
 ### `metadata`
 
@@ -193,7 +193,7 @@ Write to the base tables in a transaction. Enable `PRAGMA foreign_keys = ON` on 
 - **Change text.** Generate an embedding from the final title, summary, and detail with the same local encoder. Write all four values in one `UPDATE`. The FTS5 trigger updates keyword search within the same transaction.
 - **Add an entry.** Insert a unique slug, title, summary, detail, and the embedding together. Insert any new `sources` row before linking the citation. Use the returned technique ID to add citations in display order.
 - **Change citations.** Prefer the local Markdown report and use a verified heading ID after `#`. Store the heading ID in `anchor` and use `NULL` for `anchor_page`. Preserve any cited PDF page ranges in `references_json`. Update or reorder the citation rows in the same transaction. Citation-only edits use the existing text embedding.
-- **Change categories.** Replace the technique's `technique_categories` rows in relevance order, using `ordinal` 1 through 5. Use an existing `categories` row whenever possible. Add a `categories` row only after documenting the new category in `CATEGORIZATION.md`, so the database and vocabulary stay in sync. Category-only edits use the existing text embedding. The triggers reject a sixth category.
+- **Change categories.** Replace the technique's `technique_categories` rows in relevance order, using `ordinal` 1 through 5. Use an existing `categories` row whenever possible. Add a `categories` row only after documenting the new category in `AGENTS.md`, so the database and vocabulary stay in sync. Category-only edits use the existing text embedding. The triggers reject a sixth category.
 - **Delete an entry.** Deleting from `techniques` removes its indexed text and cascades to citations and category assignments with foreign keys enabled. Source rows can be shared by other entries. Remove a source row only after its last citation has been removed. Category rows can be shared by other techniques; remove one only after its last assignment has been removed.
 - **Change the embedding model.** Re-embed the entire collection, update the metadata and query encoder together, and migrate the BLOB length constraint if the dimension changes.
 
@@ -232,3 +232,68 @@ After bulk edits, run `PRAGMA integrity_check` and `PRAGMA foreign_key_check`. T
 ```sql
 INSERT INTO techniques_fts(techniques_fts, rank) VALUES ('integrity-check', 1);
 ```
+
+## Planning schema v3 (additive; `PRAGMA user_version = 3`)
+
+Original tables/text/embeddings/FTS are unchanged (verified by content hash across the
+migration). New tables, all FK-enforced on write connections:
+
+- `decision_groups(id, slug UNIQUE, name, ordinal, description, inclusion)` — 15 rows.
+- `lifecycle_stages(id, slug UNIQUE, name, ordinal, description)` — 11 rows.
+- `relationship_types(slug PK, name, symmetric, description)` — 8 types: `requires`,
+  `benefits_from`, `precedes`, `alternative_to`, `conflicts_with`, `complements`,
+  `validates`, `fallback_for`. Symmetric types are stored once `(min_id,max_id)` and
+  expanded both ways by the API/planner.
+- `technique_groups(technique_id, group_id, is_primary)` — PK `(technique_id,group_id)`,
+  partial-unique index `one_primary_group` enforces exactly ≤1 primary (migration guarantees 1).
+- `technique_stages(technique_id, stage_id, role)` — role ∈ `decide|implement|validate`.
+- `technique_guidance(technique_id PK, problem, mechanism, decision_changed, applicability,
+  skip_reasons, required_capabilities, inputs, implementation, outputs, benefits, costs,
+  failure_modes, sensitivity, baseline, success_criteria, diagnostics, fallback,
+  confidence, evidence_notes)` — one substantive row per technique.
+- `technique_relationships(id, from_technique_id, to_technique_id, rel_type, scope,
+  conditions, rationale, evidence_status, evidence_refs)` — `CHECK(from<>to)`,
+  `UNIQUE(from,to,type)`, evidence_status ∈ `reported|inferred|unknown`.
+- `external_requirements(slug PK, title, description, stage_id)` — catalog gaps made
+  explicit (e.g. `tokenizer-design`); never invent technique IDs for these.
+- `planning_meta(key,value)` — `mapping_version=1`, `schema_version=3`.
+
+Indexes: `technique_groups_by_group`, `technique_stages_by_stage`, `rel_from`, `rel_to`.
+Backup before migration: `backups/pre-v3.sqlite3` (git-ignored). Rollback restores it and
+preserves all pre-existing data; rehearsed on a copy including re-apply and idempotent rerun.
+Export `technique_map.json` is generated deterministically (`sort_keys`, sorted queries,
+embeddings omitted; sha256 printed by `planning_migrate.py export`).
+
+Sample queries:
+
+```sql
+-- Techniques deciding attention at the feasibility stage
+SELECT t.slug FROM techniques t
+JOIN technique_groups tg ON tg.technique_id=t.id AND tg.is_primary=1
+JOIN decision_groups g ON g.id=tg.group_id AND g.slug='attention-position-longrange'
+JOIN technique_stages ts ON ts.technique_id=t.id
+JOIN lifecycle_stages s ON s.id=ts.stage_id AND s.slug='feasibility-exploration';
+
+-- Hard prerequisites of sparse block design (technique 3)
+SELECT t2.slug, tr.rationale, tr.evidence_status FROM technique_relationships tr
+JOIN techniques t2 ON t2.id=tr.to_technique_id
+WHERE tr.from_technique_id=3 AND tr.rel_type='requires';
+
+-- Everything with an edge pointing into technique 100 (all edge types, incoming)
+SELECT t.slug, tr.rel_type FROM technique_relationships tr
+JOIN techniques t ON t.id=tr.from_technique_id WHERE tr.to_technique_id=100;
+```
+
+API additions (existing routes/fields preserved): `GET /api/catalog` gains
+`decision_groups` (with primary counts), `lifecycle_stages`, `relationship_types`,
+`mapping_version`, `relationships_count`. `GET /api/techniques` gains
+`decision_group`/`lifecycle_stage` filters (400 on unknown slug). `GET /api/technique`
+gains `decision_groups`, `primary_decision_group`, `lifecycle_stages`,
+`planning_guidance`, `relationships_out`/`relationships_in` (targets resolvable by id+slug).
+`POST /api/plan` (≤256 KiB JSON, read-only DB) returns `status`, `mapping_version`,
+`normalized_spec`, `missing_inputs`, `blockers`, `feasibility`, `recommended.steps[]`
+(`step_id`, stage, technique_id/slug, dependencies, parallel_level, reason, inputs,
+implementation_action, expected_artifact, success_criteria, fallback), `alternatives`,
+`exclusions`, `conflicts`, `smallest_useful_changes`. Statuses: `valid|conditional|
+needs_input|blocked|infeasible`; malformed/unknown/unit errors → HTTP 400 `{"errors":[...]}`.
+Tie-breaking is deterministic: Kahn topological order with ready set sorted by technique id.

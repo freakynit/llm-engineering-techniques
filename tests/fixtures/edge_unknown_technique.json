@@ -1,0 +1,7 @@
+{
+ "intended_use": "test",
+ "starting_point": "serving_only",
+ "required_technique_ids": [
+  9999
+ ]
+}
