@@ -19,7 +19,7 @@ def http(method, path, body=None, raw=False):
 def fixture(name): return json.loads((ROOT/"tests"/"fixtures"/f"{name}.json").read_text())
 def check_api():
     st, cat = http("GET", "/api/catalog"); assert st == 200 and cat["mapping_version"] == 1 and len(cat["decision_groups"]) == 15
-    assert len(cat["lifecycle_stages"]) == 11 and cat["total"] == 245
+    assert len(cat["lifecycle_stages"]) == 11 and cat["total"] == 270
     st, lst = http("GET", "/api/techniques?decision_group=attention-position-longrange&limit=5")
     assert st == 200 and lst["count"] >= 20
     st, lst2 = http("GET", "/api/techniques?lifecycle_stage=serving-validation")
@@ -69,8 +69,8 @@ def check_db():
     db = sqlite3.connect(f"file:{ROOT/'techniques.sqlite3'}?mode=ro", uri=True); db.row_factory = sqlite3.Row
     assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     assert not db.execute("PRAGMA foreign_key_check").fetchall()
-    assert db.execute("SELECT COUNT(*) FROM techniques").fetchone()[0] == 245
-    assert db.execute("SELECT COUNT(*) FROM technique_sources").fetchone()[0] == 754
+    assert db.execute("SELECT COUNT(*) FROM techniques").fetchone()[0] == 270
+    assert db.execute("SELECT COUNT(*) FROM technique_sources").fetchone()[0] == 844
     assert db.execute("SELECT COUNT(*) FROM techniques t WHERE NOT EXISTS (SELECT 1 FROM technique_groups tg WHERE tg.technique_id=t.id AND tg.is_primary=1)").fetchone()[0] == 0
     assert db.execute("SELECT COUNT(*) FROM techniques t WHERE NOT EXISTS (SELECT 1 FROM technique_guidance g WHERE g.technique_id=t.id)").fetchone()[0] == 0
     assert db.execute("SELECT COUNT(*) FROM techniques t WHERE NOT EXISTS (SELECT 1 FROM technique_stages s WHERE s.technique_id=t.id)").fetchone()[0] == 0
