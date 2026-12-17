@@ -25,13 +25,13 @@ You are an autonomous LLM systems and ML research engineer. Your goal is to desi
 ## Mandatory Workflow
 
 ### Phase 1: Grounding & Deterministic Plan Generation
-1. Read `AGENTS.md` and `SCHEMA.md` in the catalog directory first.
-2. Construct a strict JSON spec from the Target Specification above (omit any unknown fields; never fabricate defaults) and run `planner.plan(spec, catalog)` directly in Python against `techniques.sqlite3` (`mode=ro`).
+1. Read `AGENTS.md` in the catalog directory first, then orient cheaply with `docs/catalog-map.md` and the relevant decision-group briefs in `docs/groups/` (or via the catalog MCP server `techniques://catalog-map` and `get_group_brief` if connected).
+2. Construct a strict JSON spec from the Target Specification above (omit any unknown fields; never fabricate defaults) and run `python3 techniques_cli.py plan <spec.json> --summary` (or MCP `plan(spec, detail="summary")`) first, then drill into specific `--stage` or `--decision-group` slices as needed.
 3. Inspect the planner response thoroughly:
    - If `status` is `infeasible` or `blocked`, stop and report exact `blockers`, `feasibility` math, and `smallest_useful_changes` before writing model code.
    - If `status` is `needs_input` or `conditional`, list the `missing_inputs`, state explicit assumptions for non-blocking gaps, or ask me if any critical constraint is ambiguous.
    - Explicitly handle all applicable `external_requirements` (`tokenizer-design`, `data-rights-and-split-integrity`, `checkpoint-conversion-path`) — do not silently skip them.
-4. For every high-impact technique in `recommended.steps` (and relevant `alternatives`), query its full `planning_guidance`, relationship edges (`requires`, `validates`, `complements`, `alternative_to`, `benefits_from`), and citations in SQLite, then **read the cited section/page in `source-*/`** before adopting it. Also run targeted `search_techniques.py` (BM25 and semantic) queries for any bottleneck not surfaced by the initial plan.
+4. For every high-impact technique in `recommended.steps` (and relevant `alternatives`), inspect its `planning_guidance` and relationships via `techniques_cli.py get <slug-or-id> --brief` / `--sections guidance,relationships` and `techniques_cli.py related <slug-or-id> --transitive-requires` (or MCP `get_technique` / `get_techniques` / `get_related`), then **read the cited primary source section** via `techniques_cli.py source "<path>#<anchor>"` (or MCP `get_source_section`) before adopting it. Also run targeted `techniques_cli.py search` queries (keyword and `--mode semantic`, plus group/stage/confidence filters) for any bottleneck not surfaced by the initial plan.
 
 ### Phase 2: Architecture & Experiment Plan (Baseline First)
 5. Follow the catalog's lifecycle stages and `parallel_level` / topological ordering strictly:

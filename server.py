@@ -3,10 +3,8 @@
 import argparse
 import base64
 import gzip
-import importlib.util
 import json
 import os
-import re
 import shutil
 import sqlite3
 import sys
@@ -16,25 +14,19 @@ from functools import lru_cache
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, quote, urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 sys.dont_write_bytecode = True
-from search_techniques import (  # noqa: E402
-    DATABASE, MODEL_DIR, MODEL_FILE, ROOT, SOURCE_FILTER, Embedder,
-    citation_rows, search_bm25, search_semantic,
-)
-try:
-    import planner as _planner
-except Exception:  # planning optional if module absent
-    _planner = None
+import catalog_api  # noqa: E402
+from search_techniques import DATABASE, ROOT, Embedder  # noqa: E402
 
 
 def has_embedding_dependencies():
-    return all(importlib.util.find_spec(name) for name in ("numpy", "onnxruntime", "tokenizers"))
+    return catalog_api.has_embedding_dependencies()
 
 
 def semantic_available():
-    return has_embedding_dependencies() and MODEL_FILE.is_file() and (MODEL_DIR / "tokenizer.json").is_file()
+    return catalog_api.semantic_available()
 
 
 @lru_cache(maxsize=1)
@@ -48,9 +40,10 @@ def katex_script():
 
 
 class RequestError(Exception):
-    def __init__(self, status, message):
+    def __init__(self, status, message, errors=None):
         super().__init__(message)
         self.status = status
+        self.errors = errors
 
 
 class TechniquesServer(ThreadingHTTPServer):
@@ -62,187 +55,30 @@ class TechniquesServer(ThreadingHTTPServer):
 
     def embedder(self):
         if not self.semantic:
-            raise RequestError(HTTPStatus.SERVICE_UNAVAILABLE, "The local embedding model or its Python dependencies are unavailable. Keyword search is available.")
+            raise RequestError(
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                "The local embedding model or its Python dependencies are unavailable. Keyword search is available.",
+            )
         with self.encoder_lock:
             if self.encoder is None:
                 self.encoder = Embedder()
         return self.encoder
 
 
-def category_map(db):
-    categories = {}
-    for row in db.execute("""
-        SELECT tc.technique_id, c.slug, c.name
-        FROM technique_categories AS tc
-        JOIN categories AS c ON c.id = tc.category_id
-        ORDER BY tc.technique_id, tc.ordinal
-    """):
-        categories.setdefault(row["technique_id"], []).append(
-            {"slug": row["slug"], "name": row["name"]},
-        )
-    return categories
-
-
-def catalog(db, semantic):
-    sources = [dict(row) for row in db.execute("""
-        SELECT s.source_key, MIN(s.title) AS title, COUNT(DISTINCT ts.technique_id) AS count
-        FROM sources s
-        JOIN technique_sources ts ON ts.source_path = s.path
-        GROUP BY s.source_key
-        ORDER BY CASE WHEN s.source_key LIKE 'source-%'
-                      THEN CAST(substr(s.source_key, 8) AS REAL) END NULLS LAST, s.source_key
-    """)]
-    categories = [dict(row) for row in db.execute("""
-        SELECT c.slug, c.name, COUNT(DISTINCT tc.technique_id) AS count
-        FROM categories AS c
-        LEFT JOIN technique_categories AS tc ON tc.category_id = c.id
-        GROUP BY c.id
-        ORDER BY c.id
-    """)]
-    total = db.execute("SELECT COUNT(*) FROM techniques").fetchone()[0]
-    result = {
-        "total": total,
-        "sources": sources,
-        "categories": categories,
-        "semantic": semantic,
-    }
-    # Additive planning catalog (v3); absent on pre-migration databases.
+def _parse_optional_int(raw, name):
+    if not raw:
+        return None
     try:
-        result["decision_groups"] = [dict(r) for r in db.execute(
-            "SELECT g.slug,g.name,g.description,g.inclusion,g.ordinal,COUNT(tg.technique_id) AS count FROM decision_groups g LEFT JOIN technique_groups tg ON tg.group_id=g.id AND tg.is_primary=1 GROUP BY g.id ORDER BY g.ordinal")]
-        result["lifecycle_stages"] = [dict(r) for r in db.execute(
-            "SELECT slug,name,description,ordinal FROM lifecycle_stages ORDER BY ordinal")]
-        result["relationship_types"] = [dict(r) for r in db.execute(
-            "SELECT slug,name,symmetric,description FROM relationship_types ORDER BY slug")]
-        mv = db.execute("SELECT value FROM planning_meta WHERE key='mapping_version'").fetchone()
-        result["mapping_version"] = int(mv[0]) if mv else None
-        result["relationships_count"] = db.execute("SELECT COUNT(*) FROM technique_relationships").fetchone()[0]
-    except Exception:
-        result["decision_groups"] = []; result["lifecycle_stages"] = []; result["relationship_types"] = []
-        result["mapping_version"] = None; result["relationships_count"] = 0
-    return result
+        value = int(raw)
+    except ValueError as exc:
+        raise RequestError(HTTPStatus.BAD_REQUEST, f"{name} must be a positive integer.") from exc
+    if value < 1:
+        raise RequestError(HTTPStatus.BAD_REQUEST, f"{name} must be a positive integer.")
+    return value
 
 
-def list_techniques(db, server, query, source, category, mode, sort, decision_group=None, lifecycle_stage=None):
-    if mode not in ("keyword", "semantic") or sort not in ("relevance", "title"):
-        raise RequestError(HTTPStatus.BAD_REQUEST, "Unknown search mode or sort order.")
-    if len(query) > 1000:
-        raise RequestError(HTTPStatus.BAD_REQUEST, "Search queries can contain up to 1,000 characters.")
-    if category:
-        found = db.execute(
-            "SELECT 1 FROM categories WHERE slug = ?", (category,),
-        ).fetchone()
-        if found is None:
-            raise RequestError(HTTPStatus.BAD_REQUEST, "Unknown category.")
-    _has_planning = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='decision_groups'").fetchone()
-    if decision_group:
-        if not _has_planning or not db.execute("SELECT 1 FROM decision_groups WHERE slug=?", (decision_group,)).fetchone():
-            raise RequestError(HTTPStatus.BAD_REQUEST, "Unknown decision group.")
-    if lifecycle_stage:
-        if not _has_planning or not db.execute("SELECT 1 FROM lifecycle_stages WHERE slug=?", (lifecycle_stage,)).fetchone():
-            raise RequestError(HTTPStatus.BAD_REQUEST, "Unknown lifecycle stage.")
-
-    if query:
-        total = db.execute("SELECT COUNT(*) FROM techniques").fetchone()[0]
-        if mode == "semantic":
-            rows = search_semantic(db, query, source, total, embedder=server.embedder())
-        else:
-            rows = search_bm25(db, query, source, total)
-        results = [
-            {
-                "id": row["id"],
-                "slug": row["slug"], "title": row["title"], "summary": row["summary"],
-                "source_keys": list(dict.fromkeys(citation["source_key"] for citation in row["sources"])),
-            }
-            for row in rows
-        ]
-    else:
-        rows = db.execute(f"""
-            SELECT t.id, t.slug, t.title, t.summary, (
-                SELECT json_group_array(DISTINCT s.source_key)
-                FROM technique_sources ts JOIN sources s ON s.path = ts.source_path
-                WHERE ts.technique_id = t.id
-            ) AS source_keys
-            FROM techniques t WHERE {SOURCE_FILTER}
-        """, (source, source))
-        results = [dict(row, source_keys=json.loads(row["source_keys"])) for row in rows]
-
-    categories = category_map(db)
-    for result in results:
-        result["categories"] = categories.get(result.pop("id"), [])
-    if category:
-        results = [
-            result for result in results
-            if any(item["slug"] == category for item in result["categories"])
-        ]
-    if decision_group or lifecycle_stage:
-        _gids = {r[0] for r in db.execute("SELECT technique_id FROM technique_groups tg JOIN decision_groups g ON g.id=tg.group_id WHERE g.slug=?", (decision_group,))} if decision_group else None
-        _sids = {r[0] for r in db.execute("SELECT technique_id FROM technique_stages ts JOIN lifecycle_stages st ON st.id=ts.stage_id WHERE st.slug=?", (lifecycle_stage,))} if lifecycle_stage else None
-        # embed ids temporarily: results lack id (popped); map via slug
-        _slug2id = {r["slug"]: r["id"] for r in db.execute("SELECT id,slug FROM techniques")}
-        results = [r for r in results if (_gids is None or _slug2id.get(r["slug"]) in _gids) and (_sids is None or _slug2id.get(r["slug"]) in _sids)]
-
-    if not query or sort == "title":
-        results.sort(key=lambda row: (row["title"].casefold(), row["slug"]))
-    return {"items": results, "count": len(results)}
-
-
-def local_source(db, source_path):
-    row = db.execute(
-        "SELECT path, title, format FROM sources WHERE path = ? AND format IN ('markdown', 'pdf')",
-        (source_path,),
-    ).fetchone()
-    if row is None:
-        raise RequestError(HTTPStatus.NOT_FOUND, "Source not found.")
-    path = (ROOT / row["path"]).resolve()
-    if not path.is_relative_to(ROOT) or not path.is_file():
-        raise RequestError(HTTPStatus.NOT_FOUND, "The source file is unavailable.")
-    return row, path
-
-
-def pdf_url(source_path, page=None):
-    return f"/api/pdf?path={quote(source_path, safe='')}" + (f"#page={page}" if page else "")
-
-
-def companion_pdf(path):
-    candidate = path.with_suffix(".pdf").resolve()
-    if candidate.is_relative_to(ROOT) and candidate.is_file():
-        return candidate
-    return None
-
-
-def markdown_section(markdown, anchor):
-    """Find a heading by its GitHub-style ID and return it with its subsections."""
-    lines = markdown.splitlines(keepends=True)
-    used = set()
-    fence = None
-    start = None
-    level = 0
-    for position, line in enumerate(lines):
-        match = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)", line)
-        if fence:
-            if match and match[1][0] == fence[0] and len(match[1]) >= len(fence) and not match[2].strip():
-                fence = None
-            continue
-        if match:
-            fence = match[1]
-            continue
-        heading = re.match(r"^ {0,3}(#{1,6})[ \t]+(.+?)\s*$", line)
-        if heading:
-            depth = len(heading[1])
-            if start is not None and depth <= level:
-                return "".join(lines[start:position]).strip()
-            label = re.sub(r"[ \t]+#+$", "", heading[2])
-            base = re.sub(r"[^\w -]", "", label.lower()).replace(" ", "-")
-            slug = base
-            suffix = 0
-            while slug in used:
-                suffix += 1
-                slug = f"{base}-{suffix}"
-            used.add(slug)
-            if slug == anchor:
-                start, level = position, depth
-    return "".join(lines[start:]).strip() if start is not None else None
+def _parse_bool(raw):
+    return raw.strip().lower() in ("1", "true", "yes")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -272,139 +108,113 @@ class Handler(BaseHTTPRequestHandler):
             with closing(sqlite3.connect(f"{DATABASE.as_uri()}?mode=ro", uri=True)) as db:
                 db.row_factory = sqlite3.Row
                 if request.path == "/api/catalog":
-                    self.send_json(catalog(db, self.server.semantic))
+                    self.send_json(catalog_api.get_catalog(db, semantic=self.server.semantic))
                 elif request.path == "/api/techniques":
-                    self.send_json(list_techniques(
-                        db, self.server, param("q").strip(), param("source") or None,
-                        param("category").strip() or None, param("mode", "keyword"),
-                        param("sort", "relevance"), param("decision_group").strip() or None,
-                        param("lifecycle_stage").strip() or None,
-                    ))
+                    self.send_json(
+                        catalog_api.search_techniques(
+                            db,
+                            query=param("q").strip(),
+                            source=param("source") or None,
+                            category=param("category").strip() or None,
+                            mode=param("mode", "keyword"),
+                            sort=param("sort", "relevance"),
+                            decision_group=param("decision_group").strip() or None,
+                            primary_only=_parse_bool(param("primary_only")),
+                            lifecycle_stage=param("lifecycle_stage").strip() or None,
+                            confidence=param("confidence").strip() or None,
+                            limit=_parse_optional_int(param("limit").strip(), "limit"),
+                            embedder=self.server.embedder,
+                        )
+                    )
                 elif request.path == "/api/technique":
-                    self.send_json(self.technique(db, param("slug")))
+                    ident = param("slug").strip() or param("id").strip()
+                    self.send_json(
+                        catalog_api.get_technique(db, ident, sections="all", http_urls=True)
+                    )
                 elif request.path == "/api/source":
-                    self.send_json(self.source(db, param("path"), param("anchor")))
+                    self.send_json(
+                        catalog_api.get_source_section(
+                            db,
+                            param("path"),
+                            param("anchor"),
+                            fallback_full=True,
+                            http_urls=True,
+                        )
+                    )
                 elif request.path == "/api/pdf":
-                    row, path = local_source(db, param("path"))
-                    self.send_pdf(path if row["format"] == "pdf" else companion_pdf(path))
+                    row, path = catalog_api.local_source(db, param("path"))
+                    self.send_pdf(path if row["format"] == "pdf" else catalog_api.companion_pdf(path))
                 else:
                     raise RequestError(HTTPStatus.NOT_FOUND, "Page not found.")
+        except catalog_api.CatalogError as error:
+            body = {"error": str(error)}
+            if error.details is not None:
+                body["errors"] = error.details
+            self.send_json(body, status=error.http_status)
         except RequestError as error:
-            self.send_json({"error": str(error)}, status=error.status)
+            body = {"error": str(error)}
+            if error.errors is not None:
+                body["errors"] = error.errors
+            self.send_json(body, status=error.status)
         except (BrokenPipeError, ConnectionResetError):
             return
         except Exception as error:
             self.log_error("%s", error)
-            self.send_json({"error": "The server could not complete this request. Check the server console."},
-                           status=HTTPStatus.INTERNAL_SERVER_ERROR)
+            self.send_json(
+                {"error": "The server could not complete this request. Check the server console."},
+                status=HTTPStatus.INTERNAL_SERVER_ERROR,
+            )
 
     def do_POST(self):
         request = urlsplit(self.path)
+        params = parse_qs(request.query, keep_blank_values=True)
+        detail = params.get("detail", ["full"])[0] or "full"
+        stage = params.get("stage", [""])[0].strip() or None
+        decision_group = params.get("decision_group", [""])[0].strip() or None
         try:
             if request.path != "/api/plan":
                 raise RequestError(HTTPStatus.NOT_FOUND, "Page not found.")
             length = int(self.headers.get("Content-Length") or 0)
             if length <= 0 or length > 262144:
-                raise RequestError(HTTPStatus.BAD_REQUEST, "Request body must be a JSON object under 256 KiB.")
+                raise RequestError(
+                    HTTPStatus.BAD_REQUEST, "Request body must be a JSON object under 256 KiB."
+                )
             raw = self.rfile.read(length)
             try:
                 spec = json.loads(raw.decode("utf-8"))
             except Exception:
                 raise RequestError(HTTPStatus.BAD_REQUEST, "Malformed JSON body.")
-            if _planner is None:
-                raise RequestError(HTTPStatus.SERVICE_UNAVAILABLE, "Planner module unavailable.")
             with closing(sqlite3.connect(f"{DATABASE.as_uri()}?mode=ro", uri=True)) as db:
                 db.row_factory = sqlite3.Row
-                catalog = _planner.load_catalog(db)
-            try:
-                result = _planner.plan(spec, catalog)
-            except _planner.SpecError as error:
-                self.send_json({"error": "Invalid specification.", "errors": error.errors}, status=HTTPStatus.BAD_REQUEST)
-                return
+                result = catalog_api.run_plan(
+                    db, spec, detail=detail, stage=stage, decision_group=decision_group
+                )
             self.send_json(result)
+        except catalog_api.CatalogError as error:
+            body = {"error": str(error)}
+            if error.details is not None:
+                body["errors"] = error.details
+            self.send_json(body, status=error.http_status)
         except RequestError as error:
-            self.send_json({"error": str(error)}, status=error.status)
+            body = {"error": str(error)}
+            if error.errors is not None:
+                body["errors"] = error.errors
+            self.send_json(body, status=error.status)
         except (BrokenPipeError, ConnectionResetError):
             return
         except Exception as error:
             self.log_error("%s", error)
-            self.send_json({"error": "The server could not complete this request. Check the server console."}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
-
-    def technique(self, db, slug):
-        row = db.execute(
-            "SELECT id, slug, title, summary, detail FROM techniques WHERE slug = ?", (slug,),
-        ).fetchone()
-        if row is None:
-            raise RequestError(HTTPStatus.NOT_FOUND, "Technique not found.")
-        categories = [dict(category) for category in db.execute("""
-            SELECT c.slug, c.name
-            FROM technique_categories AS tc
-            JOIN categories AS c ON c.id = tc.category_id
-            WHERE tc.technique_id = ?
-            ORDER BY tc.ordinal
-        """, (row["id"],))]
-        citations = citation_rows(db, row["id"])
-        for citation in citations:
-            if citation["format"] == "markdown":
-                params = f"path={quote(citation['source_path'], safe='')}&anchor={quote(citation['anchor'] or '', safe='')}"
-                citation["reader_url"] = f"/api/source?{params}"
-            elif citation["format"] == "pdf":
-                citation["reader_url"] = pdf_url(citation["source_path"], citation["anchor_page"])
-        payload = {**dict(row), "categories": categories, "sources": citations}
-        try:
-            grows = [dict(r) for r in db.execute("""
-                SELECT g.slug,g.name,tg.is_primary FROM technique_groups tg
-                JOIN decision_groups g ON g.id=tg.group_id WHERE tg.technique_id=?
-                ORDER BY tg.is_primary DESC, g.slug""", (row["id"],))]
-            payload["decision_groups"] = [{"slug": g["slug"], "name": g["name"], "is_primary": bool(g["is_primary"])} for g in grows]
-            payload["primary_decision_group"] = next((g["slug"] for g in grows if g["is_primary"]), None)
-            payload["lifecycle_stages"] = [{"stage": r["slug"], "role": r["role"], "name": r["name"]} for r in db.execute("""
-                SELECT s.slug,s.name,ts.role FROM technique_stages ts JOIN lifecycle_stages s ON s.id=ts.stage_id
-                WHERE ts.technique_id=? ORDER BY s.ordinal, ts.role""", (row["id"],))]
-            grow = db.execute("SELECT * FROM technique_guidance WHERE technique_id=?", (row["id"],)).fetchone()
-            payload["planning_guidance"] = {k: grow[k] for k in grow.keys() if k != "technique_id"} if grow else None
-            def _edge(r, direction):
-                return {"direction": direction, "technique_id": r["other_id"], "slug": r["other_slug"], "title": r["other_title"],
-                        "type": r["rel_type"], "scope": r["scope"], "conditions": r["conditions"], "rationale": r["rationale"],
-                        "evidence_status": r["evidence_status"], "evidence_refs": r["evidence_refs"]}
-            payload["relationships_out"] = [_edge(r, "outgoing") for r in db.execute("""
-                SELECT t.id other_id,t.slug other_slug,t.title other_title,tr.rel_type,tr.scope,tr.conditions,tr.rationale,tr.evidence_status,tr.evidence_refs
-                FROM technique_relationships tr JOIN techniques t ON t.id=tr.to_technique_id
-                WHERE tr.from_technique_id=? ORDER BY tr.rel_type,t.id""", (row["id"],))]
-            payload["relationships_in"] = [_edge(r, "incoming") for r in db.execute("""
-                SELECT t.id other_id,t.slug other_slug,t.title other_title,tr.rel_type,tr.scope,tr.conditions,tr.rationale,tr.evidence_status,tr.evidence_refs
-                FROM technique_relationships tr JOIN techniques t ON t.id=tr.from_technique_id
-                WHERE tr.to_technique_id=? ORDER BY tr.rel_type,t.id""", (row["id"],))]
-            # expand symmetric incoming/outgoing mirrors for discoverability
-            sym={"alternative_to","conflicts_with","complements"}
-            extra=[]
-            for e in payload["relationships_out"]:
-                if e["type"] in sym: extra.append({**e,"direction":"incoming_symmetric"})
-            payload["relationships_in"] += extra
-            extra2=[]
-            for e in payload["relationships_in"]:
-                if e["type"] in sym and e["direction"]=="incoming": extra2.append({**e,"direction":"outgoing_symmetric"})
-            payload["relationships_out"] += extra2
-        except Exception:
-            payload.setdefault("decision_groups", []); payload.setdefault("lifecycle_stages", [])
-            payload.setdefault("planning_guidance", None); payload.setdefault("relationships_out", []); payload.setdefault("relationships_in", [])
-        return payload
-
-    def source(self, db, source_path, anchor):
-        row, path = local_source(db, source_path)
-        if row["format"] != "markdown":
-            raise RequestError(HTTPStatus.BAD_REQUEST, "This source is available as a PDF.")
-        content = path.read_text(encoding="utf-8")
-        section = markdown_section(content, anchor) if anchor else content
-        return {
-            "title": row["title"], "markdown": section if section is not None else content,
-            "section_found": section is not None,
-            "full_url": f"/api/source?path={quote(source_path, safe='')}",
-            "pdf_url": pdf_url(source_path) if companion_pdf(path) else None,
-        }
+            self.send_json(
+                {"error": "The server could not complete this request. Check the server console."},
+                status=HTTPStatus.INTERNAL_SERVER_ERROR,
+            )
 
     def send_json(self, payload, status=HTTPStatus.OK):
-        self.send_bytes(json.dumps(payload, ensure_ascii=False).encode(), "application/json; charset=utf-8", status)
+        self.send_bytes(
+            json.dumps(payload, ensure_ascii=False).encode(),
+            "application/json; charset=utf-8",
+            status,
+        )
 
     def send_bytes(self, content, content_type, status=HTTPStatus.OK):
         self.send_headers(status, content_type, len(content))
@@ -417,7 +227,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+        )
         self.end_headers()
 
     def send_pdf(self, path):
@@ -432,10 +245,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8000, help="Local HTTP port (default: 8000)")
     args = parser.parse_args()
-    venv = ROOT / ".venv"
-    executable = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-    if not has_embedding_dependencies() and Path(sys.prefix).resolve() != venv.resolve() and executable.is_file():
-        os.execv(executable, [str(executable), str(Path(__file__).resolve()), *sys.argv[1:]])
+    if not has_embedding_dependencies():
+        catalog_api.reexec_into_venv(Path(__file__), sys.argv[1:])
     if not DATABASE.is_file():
         parser.exit(1, f"Database not found: {DATABASE}\n")
     try:

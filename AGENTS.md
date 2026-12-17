@@ -1,58 +1,93 @@
 # LLM Engineering Techniques — Agent Guide
 
-This repository is a local, deterministic planning system and searchable catalog (`techniques.sqlite3`, schema v3) for a coding agent designing, training, evaluating, and serving an LLM. Database tables, SQL patterns, and write transactions live separately in [`SCHEMA.md`](SCHEMA.md).
+This repository is a local, deterministic planning system and searchable catalog (`techniques.sqlite3`, schema v3) for a coding agent designing, training, evaluating, and serving an LLM. Database tables, SQL patterns, and write transactions live separately in [`SCHEMA.md`](SCHEMA.md); human setup instructions live in [`README.md`](README.md).
 
 ## Workspace map
 
-- `techniques.sqlite3` — 270 techniques with full detail, 768-d L2-normalized embeddings, 844 citations across 319 resources, 10 categories, 15 decision groups, 11 lifecycle stages, per-technique planning guidance, 406 relationship edges, and 3 explicit external requirements.
+- `techniques.sqlite3` — Single source of truth: 299+ techniques with full detail, 768-d L2-normalized embeddings, citations across local reports/dossiers/web sources, 10 categories, 15 decision groups, 11 lifecycle stages, per-technique planning guidance, relationship edges, and 3 explicit external requirements.
+- `docs/catalog-map.md` & `docs/catalog-map.json` — Generated one-line-per-technique map grouped by decision group (`id`, `slug`, stages, confidence, title) plus `external_requirements`. Cheap to scan in one read before fetching detail.
+- `docs/groups/<slug>.md` — 15 generated decision-group briefs (decision answered, planner gate, member tradeoffs/skip reasons/failure modes, key relationships, and secondary members).
+- `catalog_api.py` — Shared read-only query, planning, and doc-rendering layer backing all interfaces.
+- `techniques_cli.py` — Unified read-only CLI (`catalog`, `search`, `get`, `related`, `group`, `source`, `plan`) with brief/full controls and all filters.
+- `mcp_server.py` — Read-only stdio MCP server (official `mcp` v2 `MCPServer`) exposing catalog tools and `techniques://` resources.
+- `generate_docs.py` — Deterministically regenerates `docs/` from `techniques.sqlite3` (`--check` verifies freshness).
+- `planner.py` — Offline planning engine (`load_catalog`, `normalize_spec`, `plan`); usable directly in Python, CLI, MCP, or HTTP.
+- `server.py` & `index.html` — Human-viewable local web dashboard (`http://127.0.0.1:8000`) and read-only JSON/planning HTTP API.
+- `search_techniques.py` — Legacy keyword/semantic search script (retained for backwards compatibility; prefer `techniques_cli.py` or `mcp_server.py`).
 - `SCHEMA.md` — SQLite schema (v2 + v3), SQL query recipes, and transactional update rules.
-- `planner.py` — offline planning engine (`load_catalog`, `normalize_spec`, `plan`); usable directly in Python or via HTTP.
-- `search_techniques.py` — CLI keyword (BM25/FTS5) and local CPU semantic search.
-- `server.py` — local web UI (`http://127.0.0.1:8000`) and read-only JSON/planning HTTP API.
-- `sources-15-dec-2026/` — cited research dossiers (one `README.md` per topic: DeepEP tail-signal stride, Infire RDMA hand-off, Activation Contexts, SoloSpec, LoopMax, latent sparse attention, QAD, NanoQuant, TipSweep, MoE top-k calibration, reward-signal audits, multi-agent vs single-agent, mixed-chip pools, RedRSI-Serve/FleetRSI, post-training RL guide, π²-Flow, DeepSeek style forensics), each cross-linked to its arXiv, GitHub, Hugging Face or vendor URLs.
-- `source-*/` — cited LLM technical reports (Markdown and/or PDF). Web sources include [Seppia at 21a81fd](https://github.com/sfumato-ai/seppia/tree/21a81fd80afcd753911ef3d6288c83e8aa9ed01f), cited by commit-pinned file and line range. The Qwen4-35B-A3B and Inkling-2-Mini entries cite [Tenyak](https://github.com/shantanugoel/tenyak/tree/a308cd0ec24b2295ef65eca9300f8b561b6c096f), [llama.cpp](https://github.com/ggml-org/llama.cpp/pull/34412) and [mlx-serve](https://github.com/ddalcu/mlx-serve/tree/a5819e2b7cf397242709fbaa5326977a97357c57). Code citations pin commits and line ranges. Benchmark results published only in pull requests link to their descriptions or comments. The `qwen4_fast` entries cite [chenwainuo/qwen4_fast at d0e0fcf](https://github.com/chenwainuo/qwen4_fast/tree/d0e0fcf5b2a9223b30fd09f659c98610007fe9f5) by commit-pinned file and line range (README, BENCHMARKS, BENCHMARK_REPORT, AGENTS gates, PLE docs, serve/prefix-cache/CPU-MoE/SamLookup sources).
-- `tests/fixtures/` & `tests/test_planning.py` — example specs (dense scratch, long-context MoE, checkpoint post-training, infeasible serving, underspecified, edge cases) and end-to-end checks.
+- `sources-15-dec-2026/` & `source-*/` — Cited local research dossiers and technical reports (Markdown and/or PDF), alongside commit-pinned web citations (e.g., Seppia, Tenyak, llama.cpp, mlx-serve, `qwen4_fast`, Quasar, qwengine).
+- `tests/fixtures/` & `tests/test_planning.py` — Example specs and end-to-end invariant checks (DB, FTS5, docs freshness, planner, CLI, MCP, HTTP).
 
-## Using the catalog as a planner
+## Agent workflow: using this catalog for LLM tasks
 
-### 1. Generate a plan (Python or HTTP)
+When tasked with designing, training, adapting, evaluating, or optimizing an LLM, explore autonomously rather than jumping straight to full-text dumps:
 
-Direct Python (preferred for agents; no server required):
+1. **Orient at the map and group level first.**
+   - Read [`docs/catalog-map.md`](docs/catalog-map.md) (or MCP `techniques://catalog-map`) to see the full landscape in one pass, then open the relevant [`docs/groups/`](docs/groups/) brief(s) (or `techniques_cli.py group <slug>` / MCP `get_group_brief`) to understand tradeoffs, skip reasons, and failure modes at the decision-group level.
+2. **Run the planner early — and keep outputs lean.**
+   - Translate only *known* user constraints into a planner spec (**missing ≠ `false` ≠ unconstrained** — omit unknown fields rather than guessing).
+   - Start with `techniques_cli.py plan <spec.json> --summary` (or MCP `plan(spec, detail="summary")`) to inspect `status`, `feasibility`, `blockers`, `missing_inputs`, `external_requirements`, and step counts before drilling into a single `--stage` or `--decision-group`.
+   - Respect `infeasible`, `blocked`, and `needs_input` statuses: surface missing inputs or minimal relaxations instead of silently assuming away hardware or budget limits.
+3. **Narrow and verify before recommending.**
+   - Use `techniques_cli.py search` (brief by default; supports empty query + filters, `--primary-only`, `--confidence`, `--mode semantic`) or MCP `search_techniques` to find candidates.
+   - Fetch targeted fields via `techniques_cli.py get <slug-or-id> --brief` or `--sections guidance,relationships` (supports batch IDs/slugs) before pulling full `detail` prose.
+   - Inspect `related <slug-or-id> --transitive-requires` (or MCP `get_related`) so hard prerequisites, validation probes (`validates`), alternatives, and conditional conflicts are never missed.
+   - For critical decisions or quantitative claims, read the cited primary source section via `techniques_cli.py source "<path>#<anchor>"` (or MCP `get_source_section`) and keep numbers bound to their source model, hardware, and workload.
 
-```python
-import sqlite3
-from contextlib import closing
-import planner
+### Checklist before finishing an engineering recommendation or plan
 
-with closing(sqlite3.connect("file:techniques.sqlite3?mode=ro", uri=True)) as db:
-    db.row_factory = sqlite3.Row
-    catalog = planner.load_catalog(db)
+- **Constraints & feasibility verified:** Checked weight-only memory lower bound (using resident `total_parameters_billions`, never MoE `active_parameters_billions`), precision, and frozen-checkpoint constraints.
+- **Guidance inspected, not just titles:** Checked `skip_reasons`, `failure_modes`, `costs`, `baseline`, `success_criteria`, and `fallback` for every adopted technique.
+- **Graph checked:** Accounted for `requires` prerequisites, `validates` probes/gates, `conflicts_with`, and notable `alternative_to` options (remembering that a missing edge means *compatibility unknown*, not incompatible).
+- **Gaps & honesty preserved:** Handled applicable `external_requirements` (`tokenizer-design`, `data-rights-and-split-integrity`, `checkpoint-conversion-path`) explicitly, and avoided transferring speedups or thresholds across mismatched models/hardware/workloads.
 
-result = planner.plan(spec, catalog)  # raises planner.SpecError on invalid spec
-```
+## Interfaces (CLI, MCP, Python, HTTP)
 
-HTTP API (`python3 server.py --port 8000`):
-
-- `POST /api/plan` — JSON spec (≤256 KiB) → structured plan (`400` with `{"errors":[...]}` on bad JSON/fields/units/IDs).
-- `GET /api/catalog` — totals, sources, categories, decision groups (primary counts), lifecycle stages, relationship types, `mapping_version`.
-- `GET /api/techniques` — filter/search via `q`, `mode=keyword|semantic`, `sort=relevance|title`, `source`, `category`, `decision_group`, `lifecycle_stage` (`400` on unknown slug).
-- `GET /api/technique?slug=...` — full text, citations, categories, decision groups, lifecycle stages, `planning_guidance`, `relationships_out`/`relationships_in`.
-- `GET /api/source?path=...&anchor=...` / `GET /api/pdf?path=...` — fetch cited report section or PDF.
-
-### 2. Search and verify against source reports
+### Unified CLI (`techniques_cli.py`)
 
 ```sh
-# BM25 keyword search (default matches any term; --fts-query enables FTS5 phrases/AND/field filters)
-python3 search_techniques.py search 'indexer warmup' --source source-3 --limit 5
-python3 search_techniques.py search 'detail:"KL gradient"' --fts-query
+# Overview of groups, stages, categories, sources, and external requirements
+python3 techniques_cli.py catalog
 
-# Semantic search (requires .venv + local Jina model)
-.venv/bin/python search_techniques.py search 'convert a dense checkpoint to sparse attention' --mode semantic
+# Keyword or semantic search + filters (brief by default; --full adds detail & citations)
+python3 techniques_cli.py search 'indexer warmup' --source source-3 --limit 5
+python3 techniques_cli.py search 'detail:"KL gradient"' --fts-query
+python3 techniques_cli.py search --decision-group precision-lowbit --primary-only --confidence high
+python3 techniques_cli.py search 'convert a dense checkpoint to sparse attention' --mode semantic
+
+# Fetch one or more techniques by slug or numeric ID
+python3 techniques_cli.py get 120 --brief
+python3 techniques_cli.py get 1 2 3 --sections summary,guidance,relationships
+
+# Deduplicated relationships + optional transitive hard-prerequisite chain
+python3 techniques_cli.py related 3 --transitive-requires
+
+# Decision-group brief (markdown or json)
+python3 techniques_cli.py group precision-lowbit
+
+# Cited source section (safe on missed anchors, PDFs, and commit-pinned web citations)
+python3 techniques_cli.py source 'source-2/Kimi_K3_Technical_Report.md#621-capability-evaluation'
+
+# Deterministic planner (file path or '-' for stdin; --summary | --brief | --full)
+python3 techniques_cli.py plan tests/fixtures/A_small_dense_scratch.json --summary
+python3 techniques_cli.py plan tests/fixtures/B_longcontext_moe.json --stage serving-validation
 ```
 
-Before adopting a recommended technique, inspect its `planning_guidance` (`problem`, `mechanism`, `inputs`, `implementation`, `outputs`, `costs`, `failure_modes`, `sensitivity`, `baseline`, `success_criteria`, `diagnostics`, `fallback`, `confidence`, `evidence_notes`), its relationship edges, and the cited section/page in `source-*/`.
+### MCP server (`mcp_server.py`)
 
-### 3. Planner spec contract
+Stdio server built on official `mcp` v2 (`MCPServer`; auto-reexecs into `.venv` when present):
+
+- **Tools:** `list_groups`, `get_group_brief`, `search_techniques`, `get_technique`, `get_techniques`, `get_related`, `get_source_section`, `plan`
+- **Resources:** `techniques://catalog-map`, `techniques://catalog-map.json`, `techniques://groups/{group_slug}`, `techniques://external-requirements`
+
+### Direct Python & HTTP dashboard (`server.py`)
+
+- **Direct Python:** Import `catalog_api` (`open_db`, `get_catalog`, `search_techniques`, `get_technique`, `get_related`, `get_source_section`, `run_plan`) or `planner` (`load_catalog`, `normalize_spec`, `plan`).
+- **HTTP dashboard & API (`python3 server.py --port 8000`):**
+  - `GET /` — interactive browser UI (`index.html`).
+  - `GET /api/catalog`, `GET /api/techniques`, `GET /api/technique?slug=...`, `GET /api/source?path=...&anchor=...`, `GET /api/pdf?path=...`, `POST /api/plan` (accepts optional `?detail=summary|brief|full&stage=...&decision_group=...`).
+
+## Planner spec contract
 
 Preserve **missing ≠ `false` ≠ unconstrained** — omit unknown fields rather than guessing. See `tests/fixtures/*.json` for working examples.
 
@@ -92,10 +127,10 @@ Planner behavior & statuses:
 ### Lifecycle stages & branching
 
 ```text
-define-workload -> baseline-evaluation-setup -> feasibility-exploration
-  -> baseline-design-freeze -> prototype-infrastructure -> small-controlled-studies
-  -> pretraining-continued-training -> context-modality-adaptation
-  -> post-training -> serving-validation -> final-comparison-release
+S1 define-workload -> S2 baseline-evaluation-setup -> S3 feasibility-exploration
+  -> S4 baseline-design-freeze -> S5 prototype-infrastructure -> S6 small-controlled-studies
+  -> S7 pretraining-continued-training -> S8 context-modality-adaptation
+  -> S9 post-training -> S10 serving-validation -> S11 final-comparison-release
 ```
 
 - Evaluation spans all stages; reserve the final holdout at `baseline-evaluation-setup`.
@@ -104,23 +139,23 @@ define-workload -> baseline-evaluation-setup -> feasibility-exploration
 
 ### Decision groups (15)
 
-| # | Slug | Decision answered |
-| --- | --- | --- |
-| 1 | `evaluation-quality-transfer-cost` | How will quality, transfer, cost, and correctness be evaluated? |
-| 2 | `pretraining-data-curriculum` | Which pretraining data, curriculum, scaling studies, and checkpoint selection strategy? |
-| 3 | `multimodal-vision` | How will images and video be represented, trained, and processed? |
-| 4 | `attention-position-longrange` | How will the model represent positions, attend, and retain long-range information? |
-| 5 | `backbone-moe-stability` | Which backbone, residual paths, experts, routing, and stability controls? |
-| 6 | `optimization-gradients` | How will parameters be optimized and gradients accumulated or exchanged? |
-| 7 | `precision-lowbit` | Where can precision be reduced safely across training and inference? |
-| 8 | `distributed-training-recovery` | How will distributed training fit, scale, recover, and resume? |
-| 9 | `kernels-compiler-bottlenecks` | Which kernels and compiler optimizations address measured bottlenecks? |
-| 10 | `sft-tasks-verifiers` | Which demonstrations, tasks, verifiers, interfaces, and SFT data teach target behaviors? |
-| 11 | `policy-reward-reasoning-budget` | Which policy optimization, reward, and reasoning-budget methods? |
-| 12 | `distillation-teachers` | How should teachers be selected and knowledge distilled? |
-| 13 | `rollouts-sandboxes-async` | How will rollouts, sandboxes, and asynchronous training operate? |
-| 14 | `speculative-decoding` | When is speculative decoding worthwhile and how is state restored? |
-| 15 | `serving-state-topology` | How will inference state, caching, scheduling, and serving topology be managed? |
+| # | Slug | Decision answered | Brief |
+| --- | --- | --- | --- |
+| 1 | `evaluation-quality-transfer-cost` | How will quality, transfer, cost, and correctness be evaluated? | [brief](docs/groups/evaluation-quality-transfer-cost.md) |
+| 2 | `pretraining-data-curriculum` | Which pretraining data, curriculum, scaling studies, and checkpoint selection strategy? | [brief](docs/groups/pretraining-data-curriculum.md) |
+| 3 | `multimodal-vision` | How will images and video be represented, trained, and processed? | [brief](docs/groups/multimodal-vision.md) |
+| 4 | `attention-position-longrange` | How will the model represent positions, attend, and retain long-range information? | [brief](docs/groups/attention-position-longrange.md) |
+| 5 | `backbone-moe-stability` | Which backbone, residual paths, experts, routing, and stability controls? | [brief](docs/groups/backbone-moe-stability.md) |
+| 6 | `optimization-gradients` | How will parameters be optimized and gradients accumulated or exchanged? | [brief](docs/groups/optimization-gradients.md) |
+| 7 | `precision-lowbit` | Where can precision be reduced safely across training and inference? | [brief](docs/groups/precision-lowbit.md) |
+| 8 | `distributed-training-recovery` | How will distributed training fit, scale, recover, and resume? | [brief](docs/groups/distributed-training-recovery.md) |
+| 9 | `kernels-compiler-bottlenecks` | Which kernels and compiler optimizations address measured bottlenecks? | [brief](docs/groups/kernels-compiler-bottlenecks.md) |
+| 10 | `sft-tasks-verifiers` | Which demonstrations, tasks, verifiers, interfaces, and SFT data teach target behaviors? | [brief](docs/groups/sft-tasks-verifiers.md) |
+| 11 | `policy-reward-reasoning-budget` | Which policy optimization, reward, and reasoning-budget methods? | [brief](docs/groups/policy-reward-reasoning-budget.md) |
+| 12 | `distillation-teachers` | How should teachers be selected and knowledge distilled? | [brief](docs/groups/distillation-teachers.md) |
+| 13 | `rollouts-sandboxes-async` | How will rollouts, sandboxes, and asynchronous training operate? | [brief](docs/groups/rollouts-sandboxes-async.md) |
+| 14 | `speculative-decoding` | When is speculative decoding worthwhile and how is state restored? | [brief](docs/groups/speculative-decoding.md) |
+| 15 | `serving-state-topology` | How will inference state, caching, scheduling, and serving topology be managed? | [brief](docs/groups/serving-state-topology.md) |
 
 ### Relationship types (8)
 
@@ -142,11 +177,31 @@ define-workload -> baseline-evaluation-setup -> feasibility-exploration
 - **IDs are not order:** Never infer sequence or priority from neighboring technique IDs.
 - **No fabricated or transferred numbers:** `evidence_status` is `reported` (traced to source citations), `inferred` (engineering judgment), or `unknown`. Quantitative claims remain bound to their source model, hardware, and workload — never transfer speedups across conditions or invent missing thresholds/hyperparameters.
 
-## Maintaining and updating the catalog
+## Maintaining and updating the catalog (complete-work checklist)
 
-Always open write connections with `PRAGMA foreign_keys = ON` and follow the transaction/embedding/integrity rules in [`SCHEMA.md`](SCHEMA.md).
+`techniques.sqlite3` is the single source of truth for all v2 content/embeddings/citations/categories and all v3 planning tables. Always open write connections with `PRAGMA foreign_keys = ON` and follow the transaction rules in [`SCHEMA.md`](SCHEMA.md).
 
-> **Rebuild warning:** `search_techniques.py build` recreates a schema-v2 DB from scratch and wipes all category assignments and v3 planning tables. Always use targeted transactional updates directly on `techniques.sqlite3` (re-embedding `title + "\n\n" + summary + "\n\n" + detail` whenever text changes).
+> **Rebuild warning:** `search_techniques.py build` recreates a schema-v2 DB from scratch and wipes all category assignments and v3 planning tables. Never run `build` on an existing v3 database.
+
+### End-to-end checklist when adding or editing techniques
+
+Do **not** stop after inserting into `techniques` — a technique is incomplete until every item below is done:
+
+1. **Deduplicate first:** Search existing entries (`docs/catalog-map.md`, `techniques_cli.py search`) to confirm whether to add a new technique or enrich an existing one.
+2. **Core row + embedding (`techniques`):** Insert/update unique kebab-case `slug`, `title`, `summary`, `detail`, and the 768-d L2-normalized `embedding` computed with `.venv/bin/python` (`Embedder().encode([f"{title}\n\n{summary}\n\n{detail}"])`) in the same transaction. FTS5 triggers update keyword search automatically.
+3. **Citations (`sources`, `technique_sources`):** Insert any new `sources` row (`markdown`, `pdf`, or commit-pinned `web` URL) before inserting ordered `technique_sources` rows (`ordinal` 1..N) with verified `anchor` / `anchor_page` and structured `references_json`. Verify local Markdown anchors resolve via `techniques_cli.py source "<path>#<anchor>"`.
+4. **Categories (`technique_categories`):** Assign **1–5 unique categories** (`ordinal = 1` primary) from the 10 closed slugs below.
+5. **Decision groups (`technique_groups`):** Assign **exactly 1 primary** (`is_primary = 1`) and 0–2 secondary (`is_primary = 0`) groups by *decision changed* (not subject category).
+6. **Lifecycle stages (`technique_stages`):** Assign ≥1 stage with explicit `role` ∈ `decide|implement|validate`.
+7. **Planning guidance (`technique_guidance`):** Populate a complete, substantive row across all guidance columns (`problem`, `mechanism`, `decision_changed`, `applicability`, `skip_reasons`, `required_capabilities`, `inputs`, `implementation`, `outputs`, `benefits`, `costs`, `failure_modes`, `sensitivity`, `baseline`, `success_criteria`, `diagnostics`, `fallback`, `confidence`, `evidence_notes`). Keep quantitative claims bound to source conditions; never invent thresholds.
+8. **Relationships (`technique_relationships`):** Review neighboring techniques in the same and adjacent decision groups and add grounded edges (`requires`, `precedes`, `validates`, `benefits_from`, `alternative_to`, `conflicts_with`, `complements`, `fallback_for`). Enforce `from_technique_id < to_technique_id` for symmetric types, keep `requires` acyclic, and mark `evidence_status` honestly (`reported|inferred|unknown`).
+9. **Regenerate derived docs:** Run `python3 generate_docs.py` so `docs/catalog-map.{md,json}` and `docs/groups/*.md` match `techniques.sqlite3`. Never edit files in `docs/` by hand.
+10. **Run all integrity & end-to-end checks:**
+    ```sh
+    python3 generate_docs.py --check
+    python3 tests/test_planning.py
+    ```
+    Also run SQLite FTS5 integrity check after bulk edits (see [`SCHEMA.md`](SCHEMA.md)).
 
 ### Subject categories (10 — closed by default)
 
@@ -175,19 +230,9 @@ Assign **1–5 unique categories** per technique (prefer 1–3, smallest adequat
 7. *Agent training vs. evaluation:* environments/trajectories/harnesses → `rl-distillation-agents`; benchmarks/scoring → `evaluation-benchmarking`.
 8. *Algorithm vs. kernel:* new computation/selection rule → algorithmic category; scheduling/fusion/compilation → `inference-serving-kernels`.
 
-### Planning metadata & verification
+### Local semantic search & MCP setup
 
-- `techniques.sqlite3` is the single source of truth for both v2 content/categories/citations and v3 planning tables (`technique_groups`, `technique_stages`, `technique_guidance`, `technique_relationships`).
-- When adding or updating techniques, write directly to `techniques.sqlite3` inside a transaction with `PRAGMA foreign_keys = ON`. Assign `decision_groups` by the *decision changed* (not subject category): exactly 1 primary + ≤2 secondary. Respect edge direction invariants above (symmetric types stored once with `from_technique_id < to_technique_id`) and keep `requires` acyclic.
-- Verify after any edit:
-
-```sh
-python3 tests/test_planning.py          # end-to-end DB + HTTP + planner + invariant tests
-```
-
-### Optional: local semantic search setup
-
-The DB ships with embeddings from `jinaai/jina-embeddings-v2-base-en` (pinned revision `322d4d7e2f35e84137961a65af894fda0385eb7a`). To enable semantic search or re-embed edited techniques:
+The DB ships with embeddings from `jinaai/jina-embeddings-v2-base-en` (pinned revision `322d4d7e2f35e84137961a65af894fda0385eb7a`). To enable semantic search, re-embedding, and the MCP server:
 
 ```sh
 python3 -m venv .venv && . .venv/bin/activate
