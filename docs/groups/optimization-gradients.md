@@ -10,7 +10,7 @@
 
 **Planner gate:** Active for training starting points; skipped for serving_only.
 
-**Members:** 11 primary · 13 secondary · [Back to catalog map](../catalog-map.md)
+**Members:** 11 primary · 16 secondary · [Back to catalog map](../catalog-map.md)
 
 **Stage coverage:** `S3 feasibility-exploration` (3), `S4 baseline-design-freeze` (1), `S5 prototype-infrastructure` (2), `S6 small-controlled-studies` (10), `S7 pretraining-continued-training` (7), `S9 post-training` (4), `S11 final-comparison-release` (1)
 
@@ -113,3 +113,6 @@
 - `196` `fixed-order-reductions-for-deterministic-training` *(primary: [kernels-compiler-bottlenecks](kernels-compiler-bottlenecks.md))*
 - `261` `reward-magnitude-and-group-statistics-discipline-for-grpo` *(primary: [policy-reward-reasoning-budget](policy-reward-reasoning-budget.md))*
 - `294` `projection-preserving-nvfp4-requantization-for-directional-ablation` *(primary: [precision-lowbit](precision-lowbit.md))*
+- `301` `context-separated-adaptive-supervised-anchoring-opsd` *(primary: [distillation-teachers](distillation-teachers.md))*
+- `303` `gumbel-softmax-low-bit-scalar-quantization-gsq` *(primary: [precision-lowbit](precision-lowbit.md))*
+- `304` `riemannian-constrained-optimization-exact-budget-compression` *(primary: [precision-lowbit](precision-lowbit.md))*

@@ -10,9 +10,9 @@
 
 **Planner gate:** Always active (baseline evaluation spine, even on underspecified specs).
 
-**Members:** 20 primary · 43 secondary · [Back to catalog map](../catalog-map.md)
+**Members:** 24 primary · 45 secondary · [Back to catalog map](../catalog-map.md)
 
-**Stage coverage:** `S1 define-workload` (1), `S2 baseline-evaluation-setup` (19), `S3 feasibility-exploration` (1), `S5 prototype-infrastructure` (2), `S6 small-controlled-studies` (8), `S8 context-modality-adaptation` (2), `S9 post-training` (1), `S10 serving-validation` (8), `S11 final-comparison-release` (14)
+**Stage coverage:** `S1 define-workload` (2), `S2 baseline-evaluation-setup` (23), `S3 feasibility-exploration` (1), `S5 prototype-infrastructure` (2), `S6 small-controlled-studies` (10), `S8 context-modality-adaptation` (2), `S9 post-training` (1), `S10 serving-validation` (9), `S11 final-comparison-release` (17)
 
 ## Primary Techniques
 
@@ -26,7 +26,7 @@
 - **Decision:** Which effort tiers and defaults to offer, or whether per-workload routing beats one universal default.
 - **Costs/tradeoffs:** Sweep cost across effort levels and harnesses; Separate cost/latency measurement before locking tiers
 - **Skip when:** Only one effort level is served; Harness or sampling cannot be held fixed across levels; Token definition (output-only vs total) cannot be kept consistent
-- **Failure modes:** Curves are scaffold-dependent and not a universal exchange rate; Intermediate dips break assumed monotonicity; Token curves do not imply latency or dollar parity across hardware or batching
+- **Failure modes:** Curves are scaffold-dependent and not a universal exchange rate; Intermediate dips break assumed monotonicity; Token curves do not imply latency or dollar parity across hardware or batching Trial-level agentic token averages can mask per-turn efficiency via survivorship bias (fewer early overthinking failures lead to longer successful task pursuit, as seen on Swift 1.5 Terminal-Bench 2.1); models optimized at xhigh can silently regress at low effort (Swift-Qwen4 GPQA-Diamond low -2.02pp); reporting only mean without median hides heavy-tailed thinking distributions.
 
 ### `102` `behavioral-evaluation-on-realistic-agent-workflows` — Behavioral Evaluation on Realistic Agent Workflows (`S2,S11` · `medium`)
 - **Decision:** Whether a model passes release gates on outcomes alone or regresses on interaction behaviour.
@@ -110,7 +110,7 @@
 - **Decision:** Whether a speculative decoding engine, patch, or sampling kernel is mathematically lossless and eligible for benchmarking/release.
 - **Costs/tradeoffs:** Extra teacher-forced FP32 scoring passes and 100k-draw GPU sampling tests (parallelizable on separate GPU slots)
 - **Skip when:** Intentional lossy speculative decoding (e.g., relaxed acceptance thresholds); Non-speculative serving (use standard deterministic/parity checks instead)
-- **Failure modes:** Using a lossy stock engine as the reference baseline; Choosing K too small to cover `top_k`/`top_p` support; Omitting the 4 broken negative controls so an underpowered chi-square test passes broken code
+- **Failure modes:** Using a lossy stock engine as the reference (single item expanded below); citing an experimental batched verifier as exact-output evidence; reading a 75%-acceptance MTP sidecar as a validated speedup; calibrating the near-tie tolerance once and reusing it after pool/slot counts, batch composition or graph shape change.
 
 ### `240` `paired-cold-prefill-and-followup-streaming-benchmark` — Pair Cold-Prefix Prefill with Follow-Up Decode at Context Depth (`S2,S5,S10` · `medium`)
 - **Decision:** Define cold and warm measurement boundaries and aggregation.
@@ -136,12 +136,37 @@
 - **Skip when:** Internal kernel micro-benchmarks (use roofline/step-time instead); unavailable competitor binaries.
 - **Failure modes:** Hidden numeric-changing defaults; power-cap drift between runs; stale binaries after fixes (rows predate/postdate fixes must be stamped).
 
+### `317` `execution-configuration-dependent-numerics-disclosure` — Execution Configuration Is a Numerics Variable: Disclose It Before Calling a Difference a Bug (`S2,S6,S11` · `medium`)
+- **Decision:** How a numerical difference is diagnosed and reported, and which configuration fields are recorded as part of a quality claim.
+- **Costs/tradeoffs:** Tensor-level diff harness, disciplined configuration recording, and slower iteration because claims need aligned comparisons.
+- **Skip when:** Outputs are far from ties and the metric is aggregate; no alternative execution paths to compare.
+- **Failure modes:** Blaming the newest kernel for an allocation-order or pool-count effect; declaring equivalence from one internally matching run; comparing outputs across instrumentation modes; changing slot or pool counts while treating the change as performance-only; using an instrumented profile as a determinism oracle.
+
+### `318` `synthetic-acceptance-mode-to-benchmark-speculation-without-a-drafter` — Synthetic Acceptance Mode: Benchmark the Verification Path Without a Drafter or Target Logits (`S2,S6,S10` · `medium`)
+- **Decision:** How verification overhead is measured: with an injected acceptance distribution instead of a trained drafter, so drafting quality and verification cost are separated.
+- **Costs/tradeoffs:** The run produces unusable text by construction, so it cannot double as a quality or task evaluation; schedules must stay monotone and match the effective draft length.
+- **Skip when:** The engine cannot speculate without a drafter; the question is about draft quality or output quality; a task-level result is being produced (synthetic output cannot support one).
+- **Failure modes:** Reading a task or quality result off a synthetic run; supplying a non-monotone or wrong-length schedule; comparing synthetic numbers across different maximum draft lengths; treating the inside-engine speculative-vs-ordinary comparison as end-to-end speedup.
+
+### `319` `retire-a-benchmark-corpus-when-the-measured-mechanism-was-broken` — Retire a Benchmark Corpus When the Measured Mechanism Was Broken (`S2,S11` · `medium`)
+- **Decision:** Whether a number is admissible as a baseline, and what replaces it once the mechanism behind it is shown to be broken.
+- **Costs/tradeoffs:** Re-running the affected measurements, keeping a parity harness, and the discipline to annotate or withdraw claims that relied on retired numbers.
+- **Skip when:** The mechanism has been verified intact (a controlled parity check passes), or a single protocol covers all compared figures.
+- **Failure modes:** Retiring the number but leaving it in summary titles; replacing the corpus without a parity check; mixing three measurement protocols into one comparison; treating a flag name as evidence that the mechanism ran; counting a harness timeout as a pass; regenerating reference snapshots to make a failure disappear.
+
+### `323` `audit-agent-harness-token-budgets-before-blaming-the-model` — Audit the Agent Harness's Own Token Budgets Before Blaming the Model (`S1,S2,S11` · `high`)
+- **Decision:** Whether a failed agent run is evidence about the model at all, and what the harness configuration must be for the result to be interpretable.
+- **Costs/tradeoffs:** Instrumentation in the harness path, a stricter failure predicate (which makes runs fail loudly instead of silently), and a re-run of the benchmark.
+- **Skip when:** The harness budgets are recorded and verified against the task's response sizes; a harness whose caps are all unbounded; single-turn evaluations with no compaction behaviour.
+- **Failure modes:** Treating exit 0 as success; relying on a server-side truncation flag that reports false because the harness capped the request before it reached the server; setting caps smaller than the response size the task requires; a compaction threshold larger than the session so recovery never fires; concluding a model-quality result from budget-limited runs.
+
 ## Key Relationships
 
 ### Hard prerequisites (`requires`)
 
 - `130` `shared-workspace-agent-teams-and-deadline-evaluation` → requires → `131` `critical-path-latency-reward-for-agent-team-training` *(cross-group: [policy-reward-reasoning-budget](policy-reward-reasoning-budget.md))* [when: Teams are trained with RL rather than only prompted.] — 131 defines the collaboration bonus and critical-path latency penalty that shape the team behavior 130 measures at deadlines. (`reported`)
 - `226` `specpilot-ceiling-guided-lossless-speculative-decoding-optimization` → requires → `227` `teacher-forced-lossless-verification-for-speculative-decoding` *(cross-group: [speculative-decoding](speculative-decoding.md))* [when: Any speculative decoding patch or stock baseline is evaluated.] — SpecPilot forbids timing, promoting, or sealing any system that has not passed 227's teacher-forced lossless and sampling-rule checks. (`reported`)
+- `311` `tensor-core-indexer-scoring-with-exact-fallback` → requires → `227` `teacher-forced-lossless-verification-for-speculative-decoding` *(cross-group: [attention-position-longrange](attention-position-longrange.md))* — The tensor-core path is approximate (82-88% exact rows vs an FP32 reference), so it needs a reference scorer and a declared tolerance to be evaluated at all. (`reported`)
 
 ### Conflicts (`conflicts_with`)
 
@@ -168,6 +193,9 @@
 - `240` `paired-cold-prefill-and-followup-streaming-benchmark` → validates → `56` `state-aware-prefix-caching-for-hybrid-recurrent-and-global-attention` *(cross-group: [serving-state-topology](serving-state-topology.md))* [when: Identical serialized follow-up] — Separate restore latency from cold prompt work. (`inferred`)
 - `240` `paired-cold-prefill-and-followup-streaming-benchmark` → validates → `230` `sealkv-trellis-cache-with-guarded-tail` *(cross-group: [precision-lowbit](precision-lowbit.md))* [when: Compressed global cache] — Measure both encoding overhead and deep decode savings. (`inferred`)
 - `268` `precision-surgery-per-tensor-subsystem-ablation` → validates → `269` `two-gate-parity-plus-accuracy-validation-for-low-precision-kernels` *(cross-group: [precision-lowbit](precision-lowbit.md))* — Gate B accuracy/KLD is the validation instrument that makes per-subsystem precision ablation trustworthy (catches same-kernel OOB). (`reported`)
+- `318` `synthetic-acceptance-mode-to-benchmark-speculation-without-a-drafter` → validates → `111` `dspark-markov-drafting-and-confidence-scheduled-verification` *(cross-group: [speculative-decoding](speculative-decoding.md))* — The scheduler's throughput curves can be probed with an injected schedule. (`inferred`)
+- `318` `synthetic-acceptance-mode-to-benchmark-speculation-without-a-drafter` → validates → `276` `cumulative-survival-verify-width-pruning` *(cross-group: [speculative-decoding](speculative-decoding.md))* — An injected acceptance distribution lets the verify-width policy be exercised at chosen acceptance lengths without a drafter. (`inferred`)
+- `318` `synthetic-acceptance-mode-to-benchmark-speculation-without-a-drafter` → validates → `287` `cost-model-speculation-controller-with-online-latency-learning` *(cross-group: [speculative-decoding](speculative-decoding.md))* — A controllable acceptance schedule exercises a cost-model controller's decisions independently of drafter quality. (`inferred`)
 
 ### Ordering (`precedes`)
 
@@ -219,3 +247,5 @@
 - `294` `projection-preserving-nvfp4-requantization-for-directional-ablation` *(primary: [precision-lowbit](precision-lowbit.md))*
 - `295` `counter-based-rng-purpose-subkeys-for-speculative-verification` *(primary: [speculative-decoding](speculative-decoding.md))*
 - `296` `entropy-gated-relaxed-speculative-verification` *(primary: [speculative-decoding](speculative-decoding.md))*
+- `300` `adaptive-entropy-sparing-for-efficient-reasoning` *(primary: [policy-reward-reasoning-budget](policy-reward-reasoning-budget.md))*
+- `305` `delta-tensor-gguf-splicing-and-ssd-ngram-table-decoupling` *(primary: [precision-lowbit](precision-lowbit.md))*

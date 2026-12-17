@@ -10,7 +10,7 @@
 
 **Planner gate:** Active for post_training; for from_scratch, gated on target_capabilities/intended_use mentioning agent/coding/chat/reason/instruction/tool; skipped for serving_only.
 
-**Members:** 19 primary · 14 secondary · [Back to catalog map](../catalog-map.md)
+**Members:** 19 primary · 15 secondary · [Back to catalog map](../catalog-map.md)
 
 **Stage coverage:** `S1 define-workload` (1), `S2 baseline-evaluation-setup` (4), `S5 prototype-infrastructure` (12), `S6 small-controlled-studies` (16), `S8 context-modality-adaptation` (1), `S9 post-training` (19)
 
@@ -175,3 +175,4 @@
 - `215` `informal-solution-guidance-for-formal-proof-agents` *(primary: [evaluation-quality-transfer-cost](evaluation-quality-transfer-cost.md))*
 - `218` `paired-writing-evaluation-with-separate-adherence-and-quality` *(primary: [evaluation-quality-transfer-cost](evaluation-quality-transfer-cost.md))*
 - `219` `engineer-sourced-coding-agent-benchmarks` *(primary: [evaluation-quality-transfer-cost](evaluation-quality-transfer-cost.md))*
+- `301` `context-separated-adaptive-supervised-anchoring-opsd` *(primary: [distillation-teachers](distillation-teachers.md))*

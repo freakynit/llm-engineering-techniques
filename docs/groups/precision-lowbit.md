@@ -10,9 +10,9 @@
 
 **Planner gate:** Gated on non-bf16/fp16/fp32 target_precision or quantization_allowed=true (otherwise conditional branch).
 
-**Members:** 26 primary · 20 secondary · [Back to catalog map](../catalog-map.md)
+**Members:** 29 primary · 20 secondary · [Back to catalog map](../catalog-map.md)
 
-**Stage coverage:** `S3 feasibility-exploration` (11), `S4 baseline-design-freeze` (1), `S5 prototype-infrastructure` (13), `S6 small-controlled-studies` (19), `S7 pretraining-continued-training` (3), `S8 context-modality-adaptation` (1), `S9 post-training` (5), `S10 serving-validation` (22), `S11 final-comparison-release` (3)
+**Stage coverage:** `S3 feasibility-exploration` (13), `S4 baseline-design-freeze` (1), `S5 prototype-infrastructure` (14), `S6 small-controlled-studies` (21), `S7 pretraining-continued-training` (3), `S8 context-modality-adaptation` (1), `S9 post-training` (5), `S10 serving-validation` (29), `S11 final-comparison-release` (4)
 
 ## Primary Techniques
 
@@ -38,7 +38,7 @@
 - **Decision:** Whether to store the global attention latent in FP8 or in a single-level block-scaled FP4 cache format.
 - **Costs/tradeoffs:** QAT training cost; Dequantization work before every attention read; Empirical headroom assumption tied to this model's statistics
 - **Skip when:** Contexts short enough that KV bytes do not bind; Observed latent magnitudes approach the format range; Local SWA or indexer paths are conflated with the main cache and need other precision
-- **Failure modes:** Magnitude outliers overflow the omitted-global-scale range on a different width or normalization; Dequantization latency offsets part of the capacity win; Full system byte reduction is misattributed to dtype alone Faster long-context decode can fail to amortize slower prompt processing.
+- **Failure modes:** Magnitude outliers overflow the omitted-global-scale range (single item expanded below); mismatching the upstream writer's rounding, scale-layout or edge-value rules so the two engines diverge bitwise; mixing K and V formats; assuming a 4-bit codec reduces bytes when the row geometry happens to make Q4_0 and NVFP4 the same size; confusing this KV block format with a weight-quantisation block format.
 
 ### `132` `nvfp4-pretraining-with-selective-high-precision` — NVFP4 Pretraining with Selective High Precision (`S3,S6,S7` · `medium`)
 - **Decision:** Whether to pretrain natively in FP4 with a defined high-precision keep-out set instead of BF16, gated on Blackwell-class hardware and kernels.
@@ -56,7 +56,7 @@
 - **Decision:** Whether to ship the lowest-bit recipe or pay for targeted FP8 layers after a long-context evaluation exposes a loss invisible to saturated short benchmarks.
 - **Costs/tradeoffs:** Full sweep cost on a frozen checkpoint plus final-checkpoint revalidation; Recipe is architecture-specific and does not port bit assignments blindly
 - **Skip when:** Quantization-aware training already adapted the model to deployment precision (34); Native low-precision pretraining already fixed the deployment format (132); No long-context or repeated evaluation available to gate the recipe
-- **Failure modes:** Gating on short benchmarks only and shipping a long-context regression; Reading near-floor or variance-dominated suites as precision effects; Attributing a final BF16-vs-quantized table to precision when serving versions differ
+- **Failure modes:** Gating on short benchmarks only and shipping a long-context regression; Reading near-floor or variance-dominated suites as precision effects; Attributing a final BF16-vs-quantized table to precision when serving versions differ Extreme low-bit mixed-precision quants (e.g. Qwen4 IQ1_S/IQ1_M/IQ2_XXS) can enter generation repetition loops unless sampling adds min_p=0.01 and presence_penalty=1.5; independent additive sensitivity surrogates also lag end-to-end RCO KL optimization below ~3 bpp.
 
 ### `164` `four-over-six-nvfp4-weight-scale-calibration` — Four-Over-Six NVFP4 Weight Scale Calibration (`S6,S10` · `medium`)
 - **Decision:** Whether Four-Over-Six grid choice replaces max or MSE calibration for FP4 routed-expert weights in a specific mixed recipe, decided by downstream recovery rather than weight MSE.
@@ -172,6 +172,24 @@
 - **Skip when:** Checkpoints you can retrain or fine-tune instead; edits that are not rank-1/low-rank projections; deployments that forbid weight post-processing; no reference logits or held-out sets available to gate on.
 - **Failure modes:** Nearest-neighbour requantization erasing the edit; scale recalibration drifting the whole tensor; refusing-count-only acceptance (incoherent model scores as 'no refusals'); splitting leakage between the direction set and the reporting set; editing tensors that are byte-identical inputs to other shards.
 
+### `303` `gumbel-softmax-low-bit-scalar-quantization-gsq` — Gumbel-Softmax Quantization (GSQ) for Low-Bit Scalar PTQ and GGUF Refinement (`S3,S6,S10` · `high`)
+- **Decision:** How to quantize individual tensors to 1.58-4 bit scalar/GGUF formats without adopting custom vector-quantized kernels.
+- **Costs/tradeoffs:** 2-5x weight memory overhead for auxiliary logits during blockwise quantization; substantially more PTQ compute than one-shot GPTQ/AWQ.
+- **Skip when:** FP8 or 4-bit symmetric PTQ already meets memory and quality targets; calibration compute (10-20 blockwise epochs over 4k sequences) is unavailable; custom codebook/trellis serving stack is already mandated.
+- **Failure modes:** AdamW stalls when Gumbel-Softmax saturates; random initialization fails to converge; narrow calibration mixtures skew domain retention (e.g. OpenThoughts dropped Kimi-K2.5 GPQA-Diamond from 89.29 to 76.57); single unstable layers (e.g. Llama-3.1-8B block-2 down_proj) can blow up under 2-bit compression.
+
+### `304` `riemannian-constrained-optimization-exact-budget-compression` — Riemannian Constrained Optimization (RCO) for Exact-Budget Mixed-Precision Allocation and Pruning (`S3,S6,S10` · `high`)
+- **Decision:** How to search mixed-precision quantization profiles or nonuniform MoE expert-pruning masks under exact single or multiple size budgets.
+- **Costs/tradeoffs:** Requires building a multi-bitwidth per-tensor candidate database first and running ~1-3.5 hours of gradient search with forward KL passes; discrete DP decoding introduces tiny cost-grid rounding (e.g. 2.251 vs 2.25 bpp).
+- **Skip when:** Target precision is ≥4 bpp where simple sensitivity surrogates or uniform quant already saturate FP16 quality; cost metric is non-additive fused-kernel latency; pre-quantized per-tensor candidate database cannot be built.
+- **Failure modes:** Calibration domain mismatch catastrophically prunes/degrades unrepresented capabilities (e.g. Qwen3-Coder-Next HumanEval 74.4% -> 1.2% under general-only calibration); setting g=1 causes high STE variance; equality constraint wastes budget when an under-budget optimum exists (use slack variable s²).
+
+### `305` `delta-tensor-gguf-splicing-and-ssd-ngram-table-decoupling` — Byte-Exact Delta-Tensor Quantization Splicing and Precision-Decoupled SSD N-Gram Packaging (`S5,S10,S11` · `high`)
+- **Decision:** How to produce and package mixed-precision GGUFs for fine-tuned derivatives and large SSD-mapped conditional memory tables without repeating global bit-allocation searches or duplicating tables.
+- **Costs/tradeoffs:** Assumes base allocation remains near-optimal under derivative activations; requires strict byte-level tooling and dual-domain KLD verification to catch silent drift.
+- **Skip when:** Full-parameter fine-tune that alters nearly all tensors and layer sensitivities; model has no decoupled lookup-only embedding shard; base model has no verified mixed-precision quant artifact to inherit.
+- **Failure modes:** Hidden activation distribution shift degrades unchanged quantized experts despite byte equality; GUI launchers mis-list standalone n-gram GGUFs unless given a non-.gguf extension (.gguf_file); in-place patching corrupts shared HF cache symlinks if not copied out first; sub-2.5-bit quants can enter repetition loops without min_p/presence_penalty adjustments.
+
 ## Key Relationships
 
 ### Alternatives (`alternative_to`)
@@ -183,6 +201,7 @@
 - `132` `nvfp4-pretraining-with-selective-high-precision` ↔ alternative to ↔ `165` `distributed-calibration-for-very-large-model-ptq` [when: The deployment-format decision is still open at calibration time.] — Both address low precision for a very large model, but 165 calibrates after BF16 training while 132 avoids post-hoc calibration by training in NVFP4. (`inferred`)
 - `132` `nvfp4-pretraining-with-selective-high-precision` ↔ alternative to ↔ `253` `low-rank-binary-factorization-with-scale-only-reconstruction` [when: Choosing how to represent weights below BF16] — NVFP4 keeps a hardware-supported floating grid with selective high precision; binary low-rank factorization pushes far below 4 bits at a larger quality cost. (`inferred`)
 - `163` `sensitivity-guided-mixed-precision-ptq` ↔ alternative to ↔ `253` `low-rank-binary-factorization-with-scale-only-reconstruction` [when: Both trade bit-width against downstream quality] — Sensitivity-guided mixed precision targets a small quality loss; sub-1-bit factorization targets extreme memory savings. Evaluate them at matched model size. (`inferred`)
+- `163` `sensitivity-guided-mixed-precision-ptq` ↔ alternative to ↔ `304` `riemannian-constrained-optimization-exact-budget-compression` [when: Aggressive 2-3.5 bpp compression where independent per-layer sensitivity surrogates break down] — RCO optimizes end-to-end calibration KL loss directly on the exact-budget manifold rather than relying on additive per-layer sensitivity surrogates (HIGGS/IMPQ/MxMoE/AutoQuantize). (`reported`)
 - `166` `stochastic-rounding-for-quantized-recurrent-ssm-caches` ↔ alternative to ↔ `167` `periodic-ssm-cache-quantization-with-activation-replay` [when: Recurrent-state quantization error is the binding problem and either lever may be tuned.] — 166 fixes rounding bias at every step while 167 reduces how often state is quantized; published results show checkpointing adds little once stochastic rounding is used. (`reported`)
 - `168` `one-fp4-weight-checkpoint-with-hardware-specific-activation-precision` ↔ alternative to ↔ `252` `training-through-the-deployment-quantizer` [when: Choosing how to produce a low-precision checkpoint] — One keeps a single FP4 weight checkpoint with hardware-specific activation precision; the other adapts a student to one exact integer block format. (`inferred`)
 - `188` `mixed-bf16-rotary-and-fp8-content-kv-cache` ↔ alternative to ↔ `274` `inplace-packed-fp4-pool-sparse-attention` *(cross-group: [attention-position-longrange](attention-position-longrange.md))* — mixed BF16-rotary/FP8-content storage vs packed-FP4 storage-only pool (`inferred`)
@@ -190,6 +209,8 @@
 - `230` `sealkv-trellis-cache-with-guarded-tail` ↔ alternative to ↔ `248` `activation-contexts-as-typed-latent-content-parts` *(cross-group: [serving-state-topology](serving-state-topology.md))* [when: Both shrink long-context KV] — Trellis quantization compresses stored KV numerically while activation contexts replace input rows with learned latent rows; they can be evaluated against each other at equal token budget. (`inferred`)
 - `231` `turboquant-rotated-scalar-kv` ↔ alternative to ↔ `290` `asymmetric-hadamard-rotated-kv-codecs-with-exact-code-mma` [when: Both rotate KV rows before quantizing; TurboQuant then uses nonuniform scalar levels, this entry uses E4M3/E2M1 codecs against an exact-code MMA.] — Same rotation-then-quantize family with different codebooks and compute paths. (`inferred`)
 - `236` `adaptive-draft-vocabulary-hot-rows` ↔ alternative to ↔ `283` `draft-head-precision-by-verification-role` *(cross-group: [speculative-decoding](speculative-decoding.md))* — private quantized draft head vs compact hot-row head (`inferred`)
+- `252` `training-through-the-deployment-quantizer` ↔ alternative to ↔ `303` `gumbel-softmax-low-bit-scalar-quantization-gsq` [when: 2-3 bit weight compression when full QAT/QAD training is too expensive] — GSQ optimizes discrete scalar grid assignments post-training via Gumbel-Softmax without full-model QAT/QAD, while staying compatible with standard scalar/GGUF kernels. (`inferred`)
+- `253` `low-rank-binary-factorization-with-scale-only-reconstruction` ↔ alternative to ↔ `303` `gumbel-softmax-low-bit-scalar-quantization-gsq` [when: Ultra-low-bit PTQ where scalar kernel compatibility is required] — GSQ targets standard symmetric scalar and GGUF K-Quant grids rather than custom low-rank binary factorizations. (`inferred`)
 - `280` `single-pass-register-fp8-quant-zero-copy-scaled-mm` ↔ alternative to ↔ `291` `two-term-residual-activation-decomposition-for-nvfp4-grouped-gemm` [when: One quantizes activations to rowwise FP8 in a single register pass; this one keeps 4-bit activations and splits them into two E2M1 terms sharing an accumulator.] — Competing answers to the same question: how to keep the GEMM on its fast tensor-core path without letting activation error dominate. (`inferred`)
 
 ### Validation & probes (`validates`)

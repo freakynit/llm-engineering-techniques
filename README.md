@@ -6,13 +6,13 @@ Built primarily for agentic LLM workflows (CLI, MCP server, generated maps/brief
 
 ## What's inside
 
-- **`techniques.sqlite3`** — Single source of truth: 299 techniques, 768-d L2-normalized embeddings, 953 citations across 347 resources, 10 subject categories, 15 decision groups, 11 lifecycle stages, structured per-technique planning guidance, 466 relationship edges, and 3 explicit external requirements.
+- **`techniques.sqlite3`** — Single source of truth: 323 techniques, 768-d L2-normalized embeddings, 1122 citations across 394 resources, 10 subject categories, 15 decision groups, 11 lifecycle stages, structured per-technique planning guidance, 562 relationship edges, and 3 explicit external requirements.
 - **`docs/catalog-map.md` & `docs/catalog-map.json`** — Generated one-line-per-technique map grouped by decision group (scannable in one read).
 - **`docs/groups/*.md`** — 15 generated decision-group briefs (decisions, tradeoffs, skip reasons, failure modes, key relationships, and secondary members).
 - **`catalog_api.py`** — Shared read-only query, planning, and doc-rendering layer used by all interfaces.
 - **`techniques_cli.py`** — Unified read-only CLI (`catalog`, `search`, `get`, `related`, `group`, `source`, `plan`).
 - **`mcp_server.py`** — Read-only stdio MCP server (official `mcp` v2 `MCPServer`) exposing catalog tools and resources.
-- **`server.py` + `index.html`** — Local web dashboard (`http://127.0.0.1:8000`) and read-only HTTP JSON/planning API.
+- **`server.py` + `index.html` + `explore.html`** — Local web dashboard (`http://127.0.0.1:8000` for search/reader, `http://127.0.0.1:8000/explore` for the interactive knowledge base, lifecycle map, relationship graph, and stack stitcher) and read-only HTTP JSON/planning API (`/api/graph`, `/api/plan`, etc.).
 - **`planner.py`** — Deterministic offline planning engine (`load_catalog`, `normalize_spec`, `plan`).
 - **`generate_docs.py`** — Deterministically regenerates `docs/` from `techniques.sqlite3` (`--check` verifies freshness).
 - **`search_techniques.py`** — Original keyword/semantic search script (preserved for backwards compatibility).

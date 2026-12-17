@@ -96,6 +96,9 @@ class Handler(BaseHTTPRequestHandler):
             if request.path == "/":
                 self.send_bytes((ROOT / "index.html").read_bytes(), "text/html; charset=utf-8")
                 return
+            if request.path in ("/explore", "/explore/"):
+                self.send_bytes((ROOT / "explore.html").read_bytes(), "text/html; charset=utf-8")
+                return
             if request.path == "/favicon.ico":
                 self.send_bytes(b"", "image/x-icon", status=HTTPStatus.NO_CONTENT)
                 return
@@ -109,6 +112,8 @@ class Handler(BaseHTTPRequestHandler):
                 db.row_factory = sqlite3.Row
                 if request.path == "/api/catalog":
                     self.send_json(catalog_api.get_catalog(db, semantic=self.server.semantic))
+                elif request.path == "/api/graph":
+                    self.send_json(catalog_api.get_graph(db))
                 elif request.path == "/api/techniques":
                     self.send_json(
                         catalog_api.search_techniques(

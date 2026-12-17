@@ -1527,3 +1527,92 @@ def render_group_brief_markdown(data: dict) -> str:
         lines.append("")
 
     return "\n".join(lines)
+
+
+def get_graph(db: sqlite3.Connection) -> dict:
+    """Return a complete, lightweight graph + taxonomy snapshot for the /explore UI."""
+    catalog = get_catalog(db)
+    categories = category_map(db)
+    groups = group_map(db)
+    stages = stage_map(db)
+    confidences = confidence_map(db)
+
+    decision_changed: dict[int, str] = {}
+    if _has_planning_tables(db):
+        for row in db.execute(
+            "SELECT technique_id, decision_changed FROM technique_guidance WHERE decision_changed IS NOT NULL"
+        ):
+            decision_changed[row["technique_id"]] = row["decision_changed"]
+
+    source_keys: dict[int, list[str]] = defaultdict(list)
+    for row in db.execute(
+        """
+        SELECT DISTINCT ts.technique_id, s.source_key
+        FROM technique_sources ts
+        JOIN sources s ON s.path = ts.source_path
+        ORDER BY ts.technique_id, s.source_key
+        """
+    ):
+        source_keys[row["technique_id"]].append(row["source_key"])
+
+    nodes = []
+    for row in db.execute("SELECT id, slug, title, summary FROM techniques ORDER BY id"):
+        tid = row["id"]
+        tgroups = groups.get(tid, [])
+        primary = next((g["slug"] for g in tgroups if g["is_primary"]), None)
+        secondary = [g["slug"] for g in tgroups if not g["is_primary"]]
+        nodes.append(
+            {
+                "id": tid,
+                "slug": row["slug"],
+                "title": row["title"],
+                "summary": row["summary"],
+                "confidence": confidences.get(tid),
+                "decision_changed": decision_changed.get(tid, ""),
+                "categories": [c["slug"] for c in categories.get(tid, [])],
+                "primary_group": primary,
+                "secondary_groups": secondary,
+                "stages": [
+                    {"stage": s["stage"], "ordinal": s["ordinal"], "role": s["role"]}
+                    for s in stages.get(tid, [])
+                ],
+                "source_keys": source_keys.get(tid, []),
+            }
+        )
+
+    edges = []
+    if _has_planning_tables(db):
+        for row in db.execute(
+            """
+            SELECT from_technique_id, to_technique_id, rel_type, scope,
+                   conditions, rationale, evidence_status
+            FROM technique_relationships
+            ORDER BY rel_type, from_technique_id, to_technique_id
+            """
+        ):
+            edges.append(
+                {
+                    "from_id": row["from_technique_id"],
+                    "to_id": row["to_technique_id"],
+                    "type": row["rel_type"],
+                    "symmetric": row["rel_type"] in SYMMETRIC_REL_TYPES,
+                    "scope": row["scope"],
+                    "conditions": row["conditions"],
+                    "rationale": row["rationale"],
+                    "evidence_status": row["evidence_status"],
+                }
+            )
+
+    return {
+        "total": catalog["total"],
+        "mapping_version": catalog["mapping_version"],
+        "relationships_count": len(edges),
+        "categories": catalog["categories"],
+        "decision_groups": catalog["decision_groups"],
+        "lifecycle_stages": catalog["lifecycle_stages"],
+        "relationship_types": catalog["relationship_types"],
+        "external_requirements": catalog["external_requirements"],
+        "sources": catalog["sources"],
+        "nodes": nodes,
+        "edges": edges,
+    }

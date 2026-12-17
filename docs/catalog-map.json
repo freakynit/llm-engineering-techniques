@@ -1,7 +1,7 @@
 {
   "mapping_version": 1,
-  "total_techniques": 299,
-  "relationships_count": 466,
+  "total_techniques": 323,
+  "relationships_count": 562,
   "stages": [
     {
       "slug": "define-workload",
@@ -108,8 +108,8 @@
       "name": "How will quality, transfer, cost and correctness be evaluated?",
       "description": "Choosing evaluation protocols, held-out sets, gates and cost measures that decide whether a design succeeded.",
       "planner_gate": "Always active (baseline evaluation spine, even on underspecified specs).",
-      "primary_count": 20,
-      "secondary_count": 43,
+      "primary_count": 24,
+      "secondary_count": 45,
       "brief_path": "groups/evaluation-quality-transfer-cost.md",
       "techniques": [
         {
@@ -801,6 +801,138 @@
             "S11"
           ],
           "confidence": "medium"
+        },
+        {
+          "id": 317,
+          "slug": "execution-configuration-dependent-numerics-disclosure",
+          "title": "Execution Configuration Is a Numerics Variable: Disclose It Before Calling a Difference a Bug",
+          "primary_group": "evaluation-quality-transfer-cost",
+          "secondary_groups": [
+            "serving-state-topology"
+          ],
+          "categories": [
+            "evaluation-benchmarking",
+            "inference-serving-kernels"
+          ],
+          "stages": [
+            {
+              "code": "S2",
+              "stage": "baseline-evaluation-setup",
+              "role": "decide"
+            },
+            {
+              "code": "S6",
+              "stage": "small-controlled-studies",
+              "role": "validate"
+            },
+            {
+              "code": "S11",
+              "stage": "final-comparison-release",
+              "role": "validate"
+            }
+          ],
+          "stage_codes": [
+            "S2",
+            "S6",
+            "S11"
+          ],
+          "confidence": "medium"
+        },
+        {
+          "id": 318,
+          "slug": "synthetic-acceptance-mode-to-benchmark-speculation-without-a-drafter",
+          "title": "Synthetic Acceptance Mode: Benchmark the Verification Path Without a Drafter or Target Logits",
+          "primary_group": "evaluation-quality-transfer-cost",
+          "secondary_groups": [
+            "speculative-decoding"
+          ],
+          "categories": [
+            "evaluation-benchmarking",
+            "inference-serving-kernels"
+          ],
+          "stages": [
+            {
+              "code": "S2",
+              "stage": "baseline-evaluation-setup",
+              "role": "decide"
+            },
+            {
+              "code": "S6",
+              "stage": "small-controlled-studies",
+              "role": "validate"
+            },
+            {
+              "code": "S10",
+              "stage": "serving-validation",
+              "role": "validate"
+            }
+          ],
+          "stage_codes": [
+            "S2",
+            "S6",
+            "S10"
+          ],
+          "confidence": "medium"
+        },
+        {
+          "id": 319,
+          "slug": "retire-a-benchmark-corpus-when-the-measured-mechanism-was-broken",
+          "title": "Retire a Benchmark Corpus When the Measured Mechanism Was Broken",
+          "primary_group": "evaluation-quality-transfer-cost",
+          "secondary_groups": [],
+          "categories": [
+            "evaluation-benchmarking"
+          ],
+          "stages": [
+            {
+              "code": "S2",
+              "stage": "baseline-evaluation-setup",
+              "role": "decide"
+            },
+            {
+              "code": "S11",
+              "stage": "final-comparison-release",
+              "role": "validate"
+            }
+          ],
+          "stage_codes": [
+            "S2",
+            "S11"
+          ],
+          "confidence": "medium"
+        },
+        {
+          "id": 323,
+          "slug": "audit-agent-harness-token-budgets-before-blaming-the-model",
+          "title": "Audit the Agent Harness's Own Token Budgets Before Blaming the Model",
+          "primary_group": "evaluation-quality-transfer-cost",
+          "secondary_groups": [],
+          "categories": [
+            "evaluation-benchmarking"
+          ],
+          "stages": [
+            {
+              "code": "S1",
+              "stage": "define-workload",
+              "role": "decide"
+            },
+            {
+              "code": "S2",
+              "stage": "baseline-evaluation-setup",
+              "role": "validate"
+            },
+            {
+              "code": "S11",
+              "stage": "final-comparison-release",
+              "role": "validate"
+            }
+          ],
+          "stage_codes": [
+            "S1",
+            "S2",
+            "S11"
+          ],
+          "confidence": "high"
         }
       ]
     },
@@ -1437,8 +1569,8 @@
       "name": "How will the model represent positions, attend and retain long-range information?",
       "description": "Attention variants, sparsity/indexing, positional encoding, recurrence and long-context mechanisms.",
       "planner_gate": "Active for from_scratch/continued_pretraining (skipped for frozen checkpoint_adaptation); sparse/long-context entries gate on context_length_tokens >= 16384 when specified.",
-      "primary_count": 29,
-      "secondary_count": 39,
+      "primary_count": 33,
+      "secondary_count": 41,
       "brief_path": "groups/attention-position-longrange.md",
       "techniques": [
         {
@@ -2488,6 +2620,150 @@
             "S10"
           ],
           "confidence": "medium"
+        },
+        {
+          "id": 310,
+          "slug": "threshold-predicted-topk-with-exact-verification",
+          "title": "Threshold-Predicted Top-k with an Exact Verification Bound and Per-Row Fallback",
+          "primary_group": "attention-position-longrange",
+          "secondary_groups": [
+            "kernels-compiler-bottlenecks"
+          ],
+          "categories": [
+            "attention-sequence",
+            "inference-serving-kernels"
+          ],
+          "stages": [
+            {
+              "code": "S3",
+              "stage": "feasibility-exploration",
+              "role": "decide"
+            },
+            {
+              "code": "S5",
+              "stage": "prototype-infrastructure",
+              "role": "implement"
+            },
+            {
+              "code": "S10",
+              "stage": "serving-validation",
+              "role": "validate"
+            }
+          ],
+          "stage_codes": [
+            "S3",
+            "S5",
+            "S10"
+          ],
+          "confidence": "medium"
+        },
+        {
+          "id": 311,
+          "slug": "tensor-core-indexer-scoring-with-exact-fallback",
+          "title": "Tensor-Core Indexer Scoring Behind a Query-Row Gate, With an Exact Legacy Fallback",
+          "primary_group": "attention-position-longrange",
+          "secondary_groups": [
+            "kernels-compiler-bottlenecks"
+          ],
+          "categories": [
+            "attention-sequence",
+            "inference-serving-kernels"
+          ],
+          "stages": [
+            {
+              "code": "S3",
+              "stage": "feasibility-exploration",
+              "role": "decide"
+            },
+            {
+              "code": "S5",
+              "stage": "prototype-infrastructure",
+              "role": "implement"
+            },
+            {
+              "code": "S10",
+              "stage": "serving-validation",
+              "role": "validate"
+            }
+          ],
+          "stage_codes": [
+            "S3",
+            "S5",
+            "S10"
+          ],
+          "confidence": "high"
+        },
+        {
+          "id": 312,
+          "slug": "adaptive-prefill-tile-width-with-a-bounded-union-cap",
+          "title": "Adaptive Prefill Tile Width Under a Bounded Attention-Union Cap",
+          "primary_group": "attention-position-longrange",
+          "secondary_groups": [
+            "kernels-compiler-bottlenecks"
+          ],
+          "categories": [
+            "attention-sequence",
+            "inference-serving-kernels"
+          ],
+          "stages": [
+            {
+              "code": "S3",
+              "stage": "feasibility-exploration",
+              "role": "decide"
+            },
+            {
+              "code": "S5",
+              "stage": "prototype-infrastructure",
+              "role": "implement"
+            },
+            {
+              "code": "S10",
+              "stage": "serving-validation",
+              "role": "validate"
+            }
+          ],
+          "stage_codes": [
+            "S3",
+            "S5",
+            "S10"
+          ],
+          "confidence": "medium"
+        },
+        {
+          "id": 322,
+          "slug": "per-visit-latent-kv-rank-and-format-assignment-with-slot-level-validation",
+          "title": "Per-Visit Latent-KV Rank and Format Assignment, Validated Slot by Slot",
+          "primary_group": "attention-position-longrange",
+          "secondary_groups": [
+            "serving-state-topology"
+          ],
+          "categories": [
+            "kv-cache-long-context",
+            "attention-sequence"
+          ],
+          "stages": [
+            {
+              "code": "S3",
+              "stage": "feasibility-exploration",
+              "role": "decide"
+            },
+            {
+              "code": "S5",
+              "stage": "prototype-infrastructure",
+              "role": "implement"
+            },
+            {
+              "code": "S10",
+              "stage": "serving-validation",
+              "role": "validate"
+            }
+          ],
+          "stage_codes": [
+            "S3",
+            "S5",
+            "S10"
+          ],
+          "confidence": "medium"
         }
       ]
     },
@@ -2498,7 +2774,7 @@
       "description": "Residual streams, MoE routing/experts, activations, memory modules and stability monitoring/rollback.",
       "planner_gate": "Active for from_scratch/continued_pretraining; skipped for frozen checkpoints or dense architecture (except non-MoE entries).",
       "primary_count": 14,
-      "secondary_count": 18,
+      "secondary_count": 20,
       "brief_path": "groups/backbone-moe-stability.md",
       "techniques": [
         {
@@ -2978,7 +3254,7 @@
       "description": "Optimizers, update scaling, gradient accumulation/exchange and optimizer assignment.",
       "planner_gate": "Active for training starting points; skipped for serving_only.",
       "primary_count": 11,
-      "secondary_count": 13,
+      "secondary_count": 16,
       "brief_path": "groups/optimization-gradients.md",
       "techniques": [
         {
@@ -3352,7 +3628,7 @@
       "name": "Where can precision be reduced safely across training and inference?",
       "description": "Low-precision training, PTQ/calibration, quantized caches/state and cross-stage precision parity.",
       "planner_gate": "Gated on non-bf16/fp16/fp32 target_precision or quantization_allowed=true (otherwise conditional branch).",
-      "primary_count": 26,
+      "primary_count": 29,
       "secondary_count": 20,
       "brief_path": "groups/precision-lowbit.md",
       "techniques": [
@@ -4303,6 +4579,139 @@
             "S11"
           ],
           "confidence": "medium"
+        },
+        {
+          "id": 303,
+          "slug": "gumbel-softmax-low-bit-scalar-quantization-gsq",
+          "title": "Gumbel-Softmax Quantization (GSQ) for Low-Bit Scalar PTQ and GGUF Refinement",
+          "primary_group": "precision-lowbit",
+          "secondary_groups": [
+            "optimization-gradients"
+          ],
+          "categories": [
+            "quantization-low-precision",
+            "training-optimization",
+            "inference-serving-kernels"
+          ],
+          "stages": [
+            {
+              "code": "S3",
+              "stage": "feasibility-exploration",
+              "role": "decide"
+            },
+            {
+              "code": "S6",
+              "stage": "small-controlled-studies",
+              "role": "validate"
+            },
+            {
+              "code": "S10",
+              "stage": "serving-validation",
+              "role": "implement"
+            },
+            {
+              "code": "S10",
+              "stage": "serving-validation",
+              "role": "validate"
+            }
+          ],
+          "stage_codes": [
+            "S3",
+            "S6",
+            "S10"
+          ],
+          "confidence": "high"
+        },
+        {
+          "id": 304,
+          "slug": "riemannian-constrained-optimization-exact-budget-compression",
+          "title": "Riemannian Constrained Optimization (RCO) for Exact-Budget Mixed-Precision Allocation and Pruning",
+          "primary_group": "precision-lowbit",
+          "secondary_groups": [
+            "backbone-moe-stability",
+            "optimization-gradients"
+          ],
+          "categories": [
+            "quantization-low-precision",
+            "training-optimization",
+            "architecture-moe"
+          ],
+          "stages": [
+            {
+              "code": "S3",
+              "stage": "feasibility-exploration",
+              "role": "decide"
+            },
+            {
+              "code": "S6",
+              "stage": "small-controlled-studies",
+              "role": "validate"
+            },
+            {
+              "code": "S10",
+              "stage": "serving-validation",
+              "role": "implement"
+            },
+            {
+              "code": "S10",
+              "stage": "serving-validation",
+              "role": "validate"
+            }
+          ],
+          "stage_codes": [
+            "S3",
+            "S6",
+            "S10"
+          ],
+          "confidence": "high"
+        },
+        {
+          "id": 305,
+          "slug": "delta-tensor-gguf-splicing-and-ssd-ngram-table-decoupling",
+          "title": "Byte-Exact Delta-Tensor Quantization Splicing and Precision-Decoupled SSD N-Gram Packaging",
+          "primary_group": "precision-lowbit",
+          "secondary_groups": [
+            "evaluation-quality-transfer-cost",
+            "serving-state-topology"
+          ],
+          "categories": [
+            "quantization-low-precision",
+            "inference-serving-kernels",
+            "evaluation-benchmarking"
+          ],
+          "stages": [
+            {
+              "code": "S5",
+              "stage": "prototype-infrastructure",
+              "role": "implement"
+            },
+            {
+              "code": "S10",
+              "stage": "serving-validation",
+              "role": "decide"
+            },
+            {
+              "code": "S10",
+              "stage": "serving-validation",
+              "role": "implement"
+            },
+            {
+              "code": "S10",
+              "stage": "serving-validation",
+              "role": "validate"
+            },
+            {
+              "code": "S11",
+              "stage": "final-comparison-release",
+              "role": "validate"
+            }
+          ],
+          "stage_codes": [
+            "S5",
+            "S10",
+            "S11"
+          ],
+          "confidence": "high"
         }
       ]
     },
@@ -4919,8 +5328,8 @@
       "name": "Which kernels and compiler optimizations address measured bottlenecks?",
       "description": "Fused/persistent kernels, kernel lowering/codegen and bottleneck-driven execution optimizations.",
       "planner_gate": "Gated on measured_bottlenecks/profile_available, or priority in {latency, throughput} with context >= 32768 or total_parameters >= 20B.",
-      "primary_count": 37,
-      "secondary_count": 60,
+      "primary_count": 38,
+      "secondary_count": 70,
       "brief_path": "groups/kernels-compiler-bottlenecks.md",
       "techniques": [
         {
@@ -6210,6 +6619,36 @@
             "S10"
           ],
           "confidence": "medium"
+        },
+        {
+          "id": 313,
+          "slug": "decayed-lfu-expert-cache-victims-with-a-count-cap",
+          "title": "Decayed-LFU Victim Selection With a Capped Frequent-Count Accumulator",
+          "primary_group": "kernels-compiler-bottlenecks",
+          "secondary_groups": [
+            "serving-state-topology"
+          ],
+          "categories": [
+            "inference-serving-kernels",
+            "architecture-moe"
+          ],
+          "stages": [
+            {
+              "code": "S5",
+              "stage": "prototype-infrastructure",
+              "role": "implement"
+            },
+            {
+              "code": "S10",
+              "stage": "serving-validation",
+              "role": "validate"
+            }
+          ],
+          "stage_codes": [
+            "S5",
+            "S10"
+          ],
+          "confidence": "medium"
         }
       ]
     },
@@ -6220,7 +6659,7 @@
       "description": "SFT data, trajectory/task construction, verifiers, harness/interface design for target behaviors.",
       "planner_gate": "Active for post_training; for from_scratch, gated on target_capabilities/intended_use mentioning agent/coding/chat/reason/instruction/tool; skipped for serving_only.",
       "primary_count": 19,
-      "secondary_count": 14,
+      "secondary_count": 15,
       "brief_path": "groups/sft-tasks-verifiers.md",
       "techniques": [
         {
@@ -6877,8 +7316,8 @@
       "name": "Which policy optimization, reward and reasoning-budget methods?",
       "description": "RL objectives, reward design/baselines, abstention and reasoning-effort/budget control.",
       "planner_gate": "Active for post_training; for from_scratch, gated on capability signals; skipped for serving_only.",
-      "primary_count": 15,
-      "secondary_count": 25,
+      "primary_count": 16,
+      "secondary_count": 26,
       "brief_path": "groups/policy-reward-reasoning-budget.md",
       "techniques": [
         {
@@ -7386,6 +7825,48 @@
             "S10"
           ],
           "confidence": "medium"
+        },
+        {
+          "id": 300,
+          "slug": "adaptive-entropy-sparing-for-efficient-reasoning",
+          "title": "Adaptive Entropy-Sparing (AES) for Efficient Reasoning",
+          "primary_group": "policy-reward-reasoning-budget",
+          "secondary_groups": [
+            "evaluation-quality-transfer-cost"
+          ],
+          "categories": [
+            "rl-distillation-agents",
+            "training-optimization",
+            "evaluation-benchmarking"
+          ],
+          "stages": [
+            {
+              "code": "S6",
+              "stage": "small-controlled-studies",
+              "role": "validate"
+            },
+            {
+              "code": "S9",
+              "stage": "post-training",
+              "role": "decide"
+            },
+            {
+              "code": "S9",
+              "stage": "post-training",
+              "role": "implement"
+            },
+            {
+              "code": "S10",
+              "stage": "serving-validation",
+              "role": "validate"
+            }
+          ],
+          "stage_codes": [
+            "S6",
+            "S9",
+            "S10"
+          ],
+          "confidence": "high"
         }
       ]
     },
@@ -7395,7 +7876,7 @@
       "name": "How should teachers be selected and knowledge distilled?",
       "description": "Teacher routing/scoring, on/off-policy distillation objectives and teacher-output plumbing.",
       "planner_gate": "Gated on available_teachers being provided; skipped for serving_only.",
-      "primary_count": 10,
+      "primary_count": 12,
       "secondary_count": 5,
       "brief_path": "groups/distillation-teachers.md",
       "techniques": [
@@ -7704,6 +8185,85 @@
             "S11"
           ],
           "confidence": "low"
+        },
+        {
+          "id": 301,
+          "slug": "context-separated-adaptive-supervised-anchoring-opsd",
+          "title": "Context-Separated Adaptive Supervised Anchoring for On-Policy Self-Distillation (SDS)",
+          "primary_group": "distillation-teachers",
+          "secondary_groups": [
+            "optimization-gradients",
+            "sft-tasks-verifiers"
+          ],
+          "categories": [
+            "rl-distillation-agents",
+            "training-optimization"
+          ],
+          "stages": [
+            {
+              "code": "S6",
+              "stage": "small-controlled-studies",
+              "role": "validate"
+            },
+            {
+              "code": "S9",
+              "stage": "post-training",
+              "role": "decide"
+            },
+            {
+              "code": "S9",
+              "stage": "post-training",
+              "role": "implement"
+            }
+          ],
+          "stage_codes": [
+            "S6",
+            "S9"
+          ],
+          "confidence": "medium"
+        },
+        {
+          "id": 302,
+          "slug": "module-decoupled-on-policy-distillation-for-hybrid-moe",
+          "title": "Module-Decoupled On-Policy Distillation for Hybrid-Attention MoE Efficiency",
+          "primary_group": "distillation-teachers",
+          "secondary_groups": [
+            "backbone-moe-stability",
+            "policy-reward-reasoning-budget"
+          ],
+          "categories": [
+            "rl-distillation-agents",
+            "architecture-moe",
+            "evaluation-benchmarking"
+          ],
+          "stages": [
+            {
+              "code": "S6",
+              "stage": "small-controlled-studies",
+              "role": "validate"
+            },
+            {
+              "code": "S9",
+              "stage": "post-training",
+              "role": "decide"
+            },
+            {
+              "code": "S9",
+              "stage": "post-training",
+              "role": "implement"
+            },
+            {
+              "code": "S10",
+              "stage": "serving-validation",
+              "role": "validate"
+            }
+          ],
+          "stage_codes": [
+            "S6",
+            "S9",
+            "S10"
+          ],
+          "confidence": "medium"
         }
       ]
     },
@@ -8638,8 +9198,8 @@
       "name": "When is speculative decoding worthwhile and how is state restored?",
       "description": "Draft models/methods, acceptance/verification scheduling and speculative state rollback.",
       "planner_gate": "Gated on speculative_decoding=true or (priority='latency' and max_generation_tokens >= 512).",
-      "primary_count": 21,
-      "secondary_count": 6,
+      "primary_count": 22,
+      "secondary_count": 7,
       "brief_path": "groups/speculative-decoding.md",
       "techniques": [
         {
@@ -9391,6 +9951,33 @@
             "S10"
           ],
           "confidence": "medium"
+        },
+        {
+          "id": 321,
+          "slug": "fixed-size-rolling-hash-draft-table-for-ngram-speculation",
+          "title": "Fixed-Size Rolling-Hash Draft Table: Constant-Memory N-Gram Speculation",
+          "primary_group": "speculative-decoding",
+          "secondary_groups": [],
+          "categories": [
+            "inference-serving-kernels"
+          ],
+          "stages": [
+            {
+              "code": "S3",
+              "stage": "feasibility-exploration",
+              "role": "decide"
+            },
+            {
+              "code": "S10",
+              "stage": "serving-validation",
+              "role": "validate"
+            }
+          ],
+          "stage_codes": [
+            "S3",
+            "S10"
+          ],
+          "confidence": "medium"
         }
       ]
     },
@@ -9400,8 +9987,8 @@
       "name": "How will inference state, caching, scheduling and serving topology be managed?",
       "description": "KV/state caching and tiering, prefix reuse, admission/scheduling and serving parallelism/topology.",
       "planner_gate": "Active across workflows when serving/deployment is in scope.",
-      "primary_count": 36,
-      "secondary_count": 66,
+      "primary_count": 44,
+      "secondary_count": 70,
       "brief_path": "groups/serving-state-topology.md",
       "techniques": [
         {
@@ -10590,6 +11177,290 @@
           "stage_codes": [
             "S5",
             "S6",
+            "S10"
+          ],
+          "confidence": "medium"
+        },
+        {
+          "id": 306,
+          "slug": "host-resident-kv-history-with-gpu-hot-slice",
+          "title": "Host-Resident KV History with an Explicit GPU Hot Slice",
+          "primary_group": "serving-state-topology",
+          "secondary_groups": [
+            "kernels-compiler-bottlenecks"
+          ],
+          "categories": [
+            "kv-cache-long-context",
+            "inference-serving-kernels"
+          ],
+          "stages": [
+            {
+              "code": "S3",
+              "stage": "feasibility-exploration",
+              "role": "decide"
+            },
+            {
+              "code": "S5",
+              "stage": "prototype-infrastructure",
+              "role": "implement"
+            },
+            {
+              "code": "S10",
+              "stage": "serving-validation",
+              "role": "validate"
+            }
+          ],
+          "stage_codes": [
+            "S3",
+            "S5",
+            "S10"
+          ],
+          "confidence": "medium"
+        },
+        {
+          "id": 307,
+          "slug": "inverted-residency-gpu-kv-with-streamed-experts-during-prefill",
+          "title": "Inverted Residency: Keep KV on GPU Through Prefill and Stream Experts Instead",
+          "primary_group": "serving-state-topology",
+          "secondary_groups": [
+            "kernels-compiler-bottlenecks"
+          ],
+          "categories": [
+            "kv-cache-long-context",
+            "inference-serving-kernels"
+          ],
+          "stages": [
+            {
+              "code": "S3",
+              "stage": "feasibility-exploration",
+              "role": "decide"
+            },
+            {
+              "code": "S5",
+              "stage": "prototype-infrastructure",
+              "role": "implement"
+            },
+            {
+              "code": "S10",
+              "stage": "serving-validation",
+              "role": "validate"
+            }
+          ],
+          "stage_codes": [
+            "S3",
+            "S5",
+            "S10"
+          ],
+          "confidence": "medium"
+        },
+        {
+          "id": 308,
+          "slug": "layer-streamed-sparse-prefill-with-indexed-row-attention",
+          "title": "Layer-Streamed Sparse Prefill: Load Each Layer's History Once per Chunk",
+          "primary_group": "serving-state-topology",
+          "secondary_groups": [
+            "attention-position-longrange",
+            "kernels-compiler-bottlenecks"
+          ],
+          "categories": [
+            "inference-serving-kernels",
+            "kv-cache-long-context",
+            "attention-sequence"
+          ],
+          "stages": [
+            {
+              "code": "S3",
+              "stage": "feasibility-exploration",
+              "role": "decide"
+            },
+            {
+              "code": "S5",
+              "stage": "prototype-infrastructure",
+              "role": "implement"
+            },
+            {
+              "code": "S10",
+              "stage": "serving-validation",
+              "role": "validate"
+            }
+          ],
+          "stage_codes": [
+            "S3",
+            "S5",
+            "S10"
+          ],
+          "confidence": "medium"
+        },
+        {
+          "id": 309,
+          "slug": "prefill-phase-expert-cache-borrow-and-ubatch-scaling",
+          "title": "Borrow the Expert Cache at Prefill Phase Entry and Scale the Prefill Micro-Batch",
+          "primary_group": "serving-state-topology",
+          "secondary_groups": [
+            "kernels-compiler-bottlenecks"
+          ],
+          "categories": [
+            "inference-serving-kernels",
+            "kv-cache-long-context"
+          ],
+          "stages": [
+            {
+              "code": "S3",
+              "stage": "feasibility-exploration",
+              "role": "decide"
+            },
+            {
+              "code": "S5",
+              "stage": "prototype-infrastructure",
+              "role": "implement"
+            },
+            {
+              "code": "S10",
+              "stage": "serving-validation",
+              "role": "validate"
+            }
+          ],
+          "stage_codes": [
+            "S3",
+            "S5",
+            "S10"
+          ],
+          "confidence": "medium"
+        },
+        {
+          "id": 314,
+          "slug": "decode-phase-only-host-expert-pinning-with-eligibility-mask",
+          "title": "Pin Host Expert Memory for Decode Only, With a Per-Expert Eligibility Mask",
+          "primary_group": "serving-state-topology",
+          "secondary_groups": [
+            "kernels-compiler-bottlenecks"
+          ],
+          "categories": [
+            "inference-serving-kernels",
+            "kv-cache-long-context"
+          ],
+          "stages": [
+            {
+              "code": "S5",
+              "stage": "prototype-infrastructure",
+              "role": "implement"
+            },
+            {
+              "code": "S10",
+              "stage": "serving-validation",
+              "role": "validate"
+            }
+          ],
+          "stage_codes": [
+            "S5",
+            "S10"
+          ],
+          "confidence": "medium"
+        },
+        {
+          "id": 315,
+          "slug": "learned-routing-oracle-for-expert-prefetch",
+          "title": "A Learned Routing Oracle Drives Expert Prefetch: Prefer a Small CPU Predictor",
+          "primary_group": "serving-state-topology",
+          "secondary_groups": [
+            "kernels-compiler-bottlenecks"
+          ],
+          "categories": [
+            "inference-serving-kernels",
+            "architecture-moe"
+          ],
+          "stages": [
+            {
+              "code": "S3",
+              "stage": "feasibility-exploration",
+              "role": "decide"
+            },
+            {
+              "code": "S5",
+              "stage": "prototype-infrastructure",
+              "role": "implement"
+            },
+            {
+              "code": "S10",
+              "stage": "serving-validation",
+              "role": "validate"
+            }
+          ],
+          "stage_codes": [
+            "S3",
+            "S5",
+            "S10"
+          ],
+          "confidence": "medium"
+        },
+        {
+          "id": 316,
+          "slug": "recurrent-state-snapshot-ring-for-divergent-multi-turn-turns",
+          "title": "A Bounded Recurrent-State Snapshot Ring Retains Prefixes Across Divergent Turns",
+          "primary_group": "serving-state-topology",
+          "secondary_groups": [
+            "attention-position-longrange"
+          ],
+          "categories": [
+            "kv-cache-long-context",
+            "inference-serving-kernels"
+          ],
+          "stages": [
+            {
+              "code": "S3",
+              "stage": "feasibility-exploration",
+              "role": "decide"
+            },
+            {
+              "code": "S5",
+              "stage": "prototype-infrastructure",
+              "role": "implement"
+            },
+            {
+              "code": "S10",
+              "stage": "serving-validation",
+              "role": "validate"
+            }
+          ],
+          "stage_codes": [
+            "S3",
+            "S5",
+            "S10"
+          ],
+          "confidence": "medium"
+        },
+        {
+          "id": 320,
+          "slug": "demand-paged-expert-pack-with-a-bounded-host-victim-cache",
+          "title": "Demand-Paged Expert Packs: Byte-Exact Records of the Original Quantised Tensors",
+          "primary_group": "serving-state-topology",
+          "secondary_groups": [
+            "kernels-compiler-bottlenecks"
+          ],
+          "categories": [
+            "inference-serving-kernels",
+            "architecture-moe"
+          ],
+          "stages": [
+            {
+              "code": "S3",
+              "stage": "feasibility-exploration",
+              "role": "decide"
+            },
+            {
+              "code": "S5",
+              "stage": "prototype-infrastructure",
+              "role": "implement"
+            },
+            {
+              "code": "S10",
+              "stage": "serving-validation",
+              "role": "validate"
+            }
+          ],
+          "stage_codes": [
+            "S3",
+            "S5",
             "S10"
           ],
           "confidence": "medium"
@@ -20911,6 +21782,877 @@
         "S10"
       ],
       "confidence": "medium"
+    },
+    {
+      "id": 300,
+      "slug": "adaptive-entropy-sparing-for-efficient-reasoning",
+      "title": "Adaptive Entropy-Sparing (AES) for Efficient Reasoning",
+      "primary_group": "policy-reward-reasoning-budget",
+      "secondary_groups": [
+        "evaluation-quality-transfer-cost"
+      ],
+      "categories": [
+        "rl-distillation-agents",
+        "training-optimization",
+        "evaluation-benchmarking"
+      ],
+      "stages": [
+        {
+          "code": "S6",
+          "stage": "small-controlled-studies",
+          "role": "validate"
+        },
+        {
+          "code": "S9",
+          "stage": "post-training",
+          "role": "decide"
+        },
+        {
+          "code": "S9",
+          "stage": "post-training",
+          "role": "implement"
+        },
+        {
+          "code": "S10",
+          "stage": "serving-validation",
+          "role": "validate"
+        }
+      ],
+      "stage_codes": [
+        "S6",
+        "S9",
+        "S10"
+      ],
+      "confidence": "high"
+    },
+    {
+      "id": 301,
+      "slug": "context-separated-adaptive-supervised-anchoring-opsd",
+      "title": "Context-Separated Adaptive Supervised Anchoring for On-Policy Self-Distillation (SDS)",
+      "primary_group": "distillation-teachers",
+      "secondary_groups": [
+        "optimization-gradients",
+        "sft-tasks-verifiers"
+      ],
+      "categories": [
+        "rl-distillation-agents",
+        "training-optimization"
+      ],
+      "stages": [
+        {
+          "code": "S6",
+          "stage": "small-controlled-studies",
+          "role": "validate"
+        },
+        {
+          "code": "S9",
+          "stage": "post-training",
+          "role": "decide"
+        },
+        {
+          "code": "S9",
+          "stage": "post-training",
+          "role": "implement"
+        }
+      ],
+      "stage_codes": [
+        "S6",
+        "S9"
+      ],
+      "confidence": "medium"
+    },
+    {
+      "id": 302,
+      "slug": "module-decoupled-on-policy-distillation-for-hybrid-moe",
+      "title": "Module-Decoupled On-Policy Distillation for Hybrid-Attention MoE Efficiency",
+      "primary_group": "distillation-teachers",
+      "secondary_groups": [
+        "backbone-moe-stability",
+        "policy-reward-reasoning-budget"
+      ],
+      "categories": [
+        "rl-distillation-agents",
+        "architecture-moe",
+        "evaluation-benchmarking"
+      ],
+      "stages": [
+        {
+          "code": "S6",
+          "stage": "small-controlled-studies",
+          "role": "validate"
+        },
+        {
+          "code": "S9",
+          "stage": "post-training",
+          "role": "decide"
+        },
+        {
+          "code": "S9",
+          "stage": "post-training",
+          "role": "implement"
+        },
+        {
+          "code": "S10",
+          "stage": "serving-validation",
+          "role": "validate"
+        }
+      ],
+      "stage_codes": [
+        "S6",
+        "S9",
+        "S10"
+      ],
+      "confidence": "medium"
+    },
+    {
+      "id": 303,
+      "slug": "gumbel-softmax-low-bit-scalar-quantization-gsq",
+      "title": "Gumbel-Softmax Quantization (GSQ) for Low-Bit Scalar PTQ and GGUF Refinement",
+      "primary_group": "precision-lowbit",
+      "secondary_groups": [
+        "optimization-gradients"
+      ],
+      "categories": [
+        "quantization-low-precision",
+        "training-optimization",
+        "inference-serving-kernels"
+      ],
+      "stages": [
+        {
+          "code": "S3",
+          "stage": "feasibility-exploration",
+          "role": "decide"
+        },
+        {
+          "code": "S6",
+          "stage": "small-controlled-studies",
+          "role": "validate"
+        },
+        {
+          "code": "S10",
+          "stage": "serving-validation",
+          "role": "implement"
+        },
+        {
+          "code": "S10",
+          "stage": "serving-validation",
+          "role": "validate"
+        }
+      ],
+      "stage_codes": [
+        "S3",
+        "S6",
+        "S10"
+      ],
+      "confidence": "high"
+    },
+    {
+      "id": 304,
+      "slug": "riemannian-constrained-optimization-exact-budget-compression",
+      "title": "Riemannian Constrained Optimization (RCO) for Exact-Budget Mixed-Precision Allocation and Pruning",
+      "primary_group": "precision-lowbit",
+      "secondary_groups": [
+        "backbone-moe-stability",
+        "optimization-gradients"
+      ],
+      "categories": [
+        "quantization-low-precision",
+        "training-optimization",
+        "architecture-moe"
+      ],
+      "stages": [
+        {
+          "code": "S3",
+          "stage": "feasibility-exploration",
+          "role": "decide"
+        },
+        {
+          "code": "S6",
+          "stage": "small-controlled-studies",
+          "role": "validate"
+        },
+        {
+          "code": "S10",
+          "stage": "serving-validation",
+          "role": "implement"
+        },
+        {
+          "code": "S10",
+          "stage": "serving-validation",
+          "role": "validate"
+        }
+      ],
+      "stage_codes": [
+        "S3",
+        "S6",
+        "S10"
+      ],
+      "confidence": "high"
+    },
+    {
+      "id": 305,
+      "slug": "delta-tensor-gguf-splicing-and-ssd-ngram-table-decoupling",
+      "title": "Byte-Exact Delta-Tensor Quantization Splicing and Precision-Decoupled SSD N-Gram Packaging",
+      "primary_group": "precision-lowbit",
+      "secondary_groups": [
+        "evaluation-quality-transfer-cost",
+        "serving-state-topology"
+      ],
+      "categories": [
+        "quantization-low-precision",
+        "inference-serving-kernels",
+        "evaluation-benchmarking"
+      ],
+      "stages": [
+        {
+          "code": "S5",
+          "stage": "prototype-infrastructure",
+          "role": "implement"
+        },
+        {
+          "code": "S10",
+          "stage": "serving-validation",
+          "role": "decide"
+        },
+        {
+          "code": "S10",
+          "stage": "serving-validation",
+          "role": "implement"
+        },
+        {
+          "code": "S10",
+          "stage": "serving-validation",
+          "role": "validate"
+        },
+        {
+          "code": "S11",
+          "stage": "final-comparison-release",
+          "role": "validate"
+        }
+      ],
+      "stage_codes": [
+        "S5",
+        "S10",
+        "S11"
+      ],
+      "confidence": "high"
+    },
+    {
+      "id": 306,
+      "slug": "host-resident-kv-history-with-gpu-hot-slice",
+      "title": "Host-Resident KV History with an Explicit GPU Hot Slice",
+      "primary_group": "serving-state-topology",
+      "secondary_groups": [
+        "kernels-compiler-bottlenecks"
+      ],
+      "categories": [
+        "kv-cache-long-context",
+        "inference-serving-kernels"
+      ],
+      "stages": [
+        {
+          "code": "S3",
+          "stage": "feasibility-exploration",
+          "role": "decide"
+        },
+        {
+          "code": "S5",
+          "stage": "prototype-infrastructure",
+          "role": "implement"
+        },
+        {
+          "code": "S10",
+          "stage": "serving-validation",
+          "role": "validate"
+        }
+      ],
+      "stage_codes": [
+        "S3",
+        "S5",
+        "S10"
+      ],
+      "confidence": "medium"
+    },
+    {
+      "id": 307,
+      "slug": "inverted-residency-gpu-kv-with-streamed-experts-during-prefill",
+      "title": "Inverted Residency: Keep KV on GPU Through Prefill and Stream Experts Instead",
+      "primary_group": "serving-state-topology",
+      "secondary_groups": [
+        "kernels-compiler-bottlenecks"
+      ],
+      "categories": [
+        "kv-cache-long-context",
+        "inference-serving-kernels"
+      ],
+      "stages": [
+        {
+          "code": "S3",
+          "stage": "feasibility-exploration",
+          "role": "decide"
+        },
+        {
+          "code": "S5",
+          "stage": "prototype-infrastructure",
+          "role": "implement"
+        },
+        {
+          "code": "S10",
+          "stage": "serving-validation",
+          "role": "validate"
+        }
+      ],
+      "stage_codes": [
+        "S3",
+        "S5",
+        "S10"
+      ],
+      "confidence": "medium"
+    },
+    {
+      "id": 308,
+      "slug": "layer-streamed-sparse-prefill-with-indexed-row-attention",
+      "title": "Layer-Streamed Sparse Prefill: Load Each Layer's History Once per Chunk",
+      "primary_group": "serving-state-topology",
+      "secondary_groups": [
+        "attention-position-longrange",
+        "kernels-compiler-bottlenecks"
+      ],
+      "categories": [
+        "inference-serving-kernels",
+        "kv-cache-long-context",
+        "attention-sequence"
+      ],
+      "stages": [
+        {
+          "code": "S3",
+          "stage": "feasibility-exploration",
+          "role": "decide"
+        },
+        {
+          "code": "S5",
+          "stage": "prototype-infrastructure",
+          "role": "implement"
+        },
+        {
+          "code": "S10",
+          "stage": "serving-validation",
+          "role": "validate"
+        }
+      ],
+      "stage_codes": [
+        "S3",
+        "S5",
+        "S10"
+      ],
+      "confidence": "medium"
+    },
+    {
+      "id": 309,
+      "slug": "prefill-phase-expert-cache-borrow-and-ubatch-scaling",
+      "title": "Borrow the Expert Cache at Prefill Phase Entry and Scale the Prefill Micro-Batch",
+      "primary_group": "serving-state-topology",
+      "secondary_groups": [
+        "kernels-compiler-bottlenecks"
+      ],
+      "categories": [
+        "inference-serving-kernels",
+        "kv-cache-long-context"
+      ],
+      "stages": [
+        {
+          "code": "S3",
+          "stage": "feasibility-exploration",
+          "role": "decide"
+        },
+        {
+          "code": "S5",
+          "stage": "prototype-infrastructure",
+          "role": "implement"
+        },
+        {
+          "code": "S10",
+          "stage": "serving-validation",
+          "role": "validate"
+        }
+      ],
+      "stage_codes": [
+        "S3",
+        "S5",
+        "S10"
+      ],
+      "confidence": "medium"
+    },
+    {
+      "id": 310,
+      "slug": "threshold-predicted-topk-with-exact-verification",
+      "title": "Threshold-Predicted Top-k with an Exact Verification Bound and Per-Row Fallback",
+      "primary_group": "attention-position-longrange",
+      "secondary_groups": [
+        "kernels-compiler-bottlenecks"
+      ],
+      "categories": [
+        "attention-sequence",
+        "inference-serving-kernels"
+      ],
+      "stages": [
+        {
+          "code": "S3",
+          "stage": "feasibility-exploration",
+          "role": "decide"
+        },
+        {
+          "code": "S5",
+          "stage": "prototype-infrastructure",
+          "role": "implement"
+        },
+        {
+          "code": "S10",
+          "stage": "serving-validation",
+          "role": "validate"
+        }
+      ],
+      "stage_codes": [
+        "S3",
+        "S5",
+        "S10"
+      ],
+      "confidence": "medium"
+    },
+    {
+      "id": 311,
+      "slug": "tensor-core-indexer-scoring-with-exact-fallback",
+      "title": "Tensor-Core Indexer Scoring Behind a Query-Row Gate, With an Exact Legacy Fallback",
+      "primary_group": "attention-position-longrange",
+      "secondary_groups": [
+        "kernels-compiler-bottlenecks"
+      ],
+      "categories": [
+        "attention-sequence",
+        "inference-serving-kernels"
+      ],
+      "stages": [
+        {
+          "code": "S3",
+          "stage": "feasibility-exploration",
+          "role": "decide"
+        },
+        {
+          "code": "S5",
+          "stage": "prototype-infrastructure",
+          "role": "implement"
+        },
+        {
+          "code": "S10",
+          "stage": "serving-validation",
+          "role": "validate"
+        }
+      ],
+      "stage_codes": [
+        "S3",
+        "S5",
+        "S10"
+      ],
+      "confidence": "high"
+    },
+    {
+      "id": 312,
+      "slug": "adaptive-prefill-tile-width-with-a-bounded-union-cap",
+      "title": "Adaptive Prefill Tile Width Under a Bounded Attention-Union Cap",
+      "primary_group": "attention-position-longrange",
+      "secondary_groups": [
+        "kernels-compiler-bottlenecks"
+      ],
+      "categories": [
+        "attention-sequence",
+        "inference-serving-kernels"
+      ],
+      "stages": [
+        {
+          "code": "S3",
+          "stage": "feasibility-exploration",
+          "role": "decide"
+        },
+        {
+          "code": "S5",
+          "stage": "prototype-infrastructure",
+          "role": "implement"
+        },
+        {
+          "code": "S10",
+          "stage": "serving-validation",
+          "role": "validate"
+        }
+      ],
+      "stage_codes": [
+        "S3",
+        "S5",
+        "S10"
+      ],
+      "confidence": "medium"
+    },
+    {
+      "id": 313,
+      "slug": "decayed-lfu-expert-cache-victims-with-a-count-cap",
+      "title": "Decayed-LFU Victim Selection With a Capped Frequent-Count Accumulator",
+      "primary_group": "kernels-compiler-bottlenecks",
+      "secondary_groups": [
+        "serving-state-topology"
+      ],
+      "categories": [
+        "inference-serving-kernels",
+        "architecture-moe"
+      ],
+      "stages": [
+        {
+          "code": "S5",
+          "stage": "prototype-infrastructure",
+          "role": "implement"
+        },
+        {
+          "code": "S10",
+          "stage": "serving-validation",
+          "role": "validate"
+        }
+      ],
+      "stage_codes": [
+        "S5",
+        "S10"
+      ],
+      "confidence": "medium"
+    },
+    {
+      "id": 314,
+      "slug": "decode-phase-only-host-expert-pinning-with-eligibility-mask",
+      "title": "Pin Host Expert Memory for Decode Only, With a Per-Expert Eligibility Mask",
+      "primary_group": "serving-state-topology",
+      "secondary_groups": [
+        "kernels-compiler-bottlenecks"
+      ],
+      "categories": [
+        "inference-serving-kernels",
+        "kv-cache-long-context"
+      ],
+      "stages": [
+        {
+          "code": "S5",
+          "stage": "prototype-infrastructure",
+          "role": "implement"
+        },
+        {
+          "code": "S10",
+          "stage": "serving-validation",
+          "role": "validate"
+        }
+      ],
+      "stage_codes": [
+        "S5",
+        "S10"
+      ],
+      "confidence": "medium"
+    },
+    {
+      "id": 315,
+      "slug": "learned-routing-oracle-for-expert-prefetch",
+      "title": "A Learned Routing Oracle Drives Expert Prefetch: Prefer a Small CPU Predictor",
+      "primary_group": "serving-state-topology",
+      "secondary_groups": [
+        "kernels-compiler-bottlenecks"
+      ],
+      "categories": [
+        "inference-serving-kernels",
+        "architecture-moe"
+      ],
+      "stages": [
+        {
+          "code": "S3",
+          "stage": "feasibility-exploration",
+          "role": "decide"
+        },
+        {
+          "code": "S5",
+          "stage": "prototype-infrastructure",
+          "role": "implement"
+        },
+        {
+          "code": "S10",
+          "stage": "serving-validation",
+          "role": "validate"
+        }
+      ],
+      "stage_codes": [
+        "S3",
+        "S5",
+        "S10"
+      ],
+      "confidence": "medium"
+    },
+    {
+      "id": 316,
+      "slug": "recurrent-state-snapshot-ring-for-divergent-multi-turn-turns",
+      "title": "A Bounded Recurrent-State Snapshot Ring Retains Prefixes Across Divergent Turns",
+      "primary_group": "serving-state-topology",
+      "secondary_groups": [
+        "attention-position-longrange"
+      ],
+      "categories": [
+        "kv-cache-long-context",
+        "inference-serving-kernels"
+      ],
+      "stages": [
+        {
+          "code": "S3",
+          "stage": "feasibility-exploration",
+          "role": "decide"
+        },
+        {
+          "code": "S5",
+          "stage": "prototype-infrastructure",
+          "role": "implement"
+        },
+        {
+          "code": "S10",
+          "stage": "serving-validation",
+          "role": "validate"
+        }
+      ],
+      "stage_codes": [
+        "S3",
+        "S5",
+        "S10"
+      ],
+      "confidence": "medium"
+    },
+    {
+      "id": 317,
+      "slug": "execution-configuration-dependent-numerics-disclosure",
+      "title": "Execution Configuration Is a Numerics Variable: Disclose It Before Calling a Difference a Bug",
+      "primary_group": "evaluation-quality-transfer-cost",
+      "secondary_groups": [
+        "serving-state-topology"
+      ],
+      "categories": [
+        "evaluation-benchmarking",
+        "inference-serving-kernels"
+      ],
+      "stages": [
+        {
+          "code": "S2",
+          "stage": "baseline-evaluation-setup",
+          "role": "decide"
+        },
+        {
+          "code": "S6",
+          "stage": "small-controlled-studies",
+          "role": "validate"
+        },
+        {
+          "code": "S11",
+          "stage": "final-comparison-release",
+          "role": "validate"
+        }
+      ],
+      "stage_codes": [
+        "S2",
+        "S6",
+        "S11"
+      ],
+      "confidence": "medium"
+    },
+    {
+      "id": 318,
+      "slug": "synthetic-acceptance-mode-to-benchmark-speculation-without-a-drafter",
+      "title": "Synthetic Acceptance Mode: Benchmark the Verification Path Without a Drafter or Target Logits",
+      "primary_group": "evaluation-quality-transfer-cost",
+      "secondary_groups": [
+        "speculative-decoding"
+      ],
+      "categories": [
+        "evaluation-benchmarking",
+        "inference-serving-kernels"
+      ],
+      "stages": [
+        {
+          "code": "S2",
+          "stage": "baseline-evaluation-setup",
+          "role": "decide"
+        },
+        {
+          "code": "S6",
+          "stage": "small-controlled-studies",
+          "role": "validate"
+        },
+        {
+          "code": "S10",
+          "stage": "serving-validation",
+          "role": "validate"
+        }
+      ],
+      "stage_codes": [
+        "S2",
+        "S6",
+        "S10"
+      ],
+      "confidence": "medium"
+    },
+    {
+      "id": 319,
+      "slug": "retire-a-benchmark-corpus-when-the-measured-mechanism-was-broken",
+      "title": "Retire a Benchmark Corpus When the Measured Mechanism Was Broken",
+      "primary_group": "evaluation-quality-transfer-cost",
+      "secondary_groups": [],
+      "categories": [
+        "evaluation-benchmarking"
+      ],
+      "stages": [
+        {
+          "code": "S2",
+          "stage": "baseline-evaluation-setup",
+          "role": "decide"
+        },
+        {
+          "code": "S11",
+          "stage": "final-comparison-release",
+          "role": "validate"
+        }
+      ],
+      "stage_codes": [
+        "S2",
+        "S11"
+      ],
+      "confidence": "medium"
+    },
+    {
+      "id": 320,
+      "slug": "demand-paged-expert-pack-with-a-bounded-host-victim-cache",
+      "title": "Demand-Paged Expert Packs: Byte-Exact Records of the Original Quantised Tensors",
+      "primary_group": "serving-state-topology",
+      "secondary_groups": [
+        "kernels-compiler-bottlenecks"
+      ],
+      "categories": [
+        "inference-serving-kernels",
+        "architecture-moe"
+      ],
+      "stages": [
+        {
+          "code": "S3",
+          "stage": "feasibility-exploration",
+          "role": "decide"
+        },
+        {
+          "code": "S5",
+          "stage": "prototype-infrastructure",
+          "role": "implement"
+        },
+        {
+          "code": "S10",
+          "stage": "serving-validation",
+          "role": "validate"
+        }
+      ],
+      "stage_codes": [
+        "S3",
+        "S5",
+        "S10"
+      ],
+      "confidence": "medium"
+    },
+    {
+      "id": 321,
+      "slug": "fixed-size-rolling-hash-draft-table-for-ngram-speculation",
+      "title": "Fixed-Size Rolling-Hash Draft Table: Constant-Memory N-Gram Speculation",
+      "primary_group": "speculative-decoding",
+      "secondary_groups": [],
+      "categories": [
+        "inference-serving-kernels"
+      ],
+      "stages": [
+        {
+          "code": "S3",
+          "stage": "feasibility-exploration",
+          "role": "decide"
+        },
+        {
+          "code": "S10",
+          "stage": "serving-validation",
+          "role": "validate"
+        }
+      ],
+      "stage_codes": [
+        "S3",
+        "S10"
+      ],
+      "confidence": "medium"
+    },
+    {
+      "id": 322,
+      "slug": "per-visit-latent-kv-rank-and-format-assignment-with-slot-level-validation",
+      "title": "Per-Visit Latent-KV Rank and Format Assignment, Validated Slot by Slot",
+      "primary_group": "attention-position-longrange",
+      "secondary_groups": [
+        "serving-state-topology"
+      ],
+      "categories": [
+        "kv-cache-long-context",
+        "attention-sequence"
+      ],
+      "stages": [
+        {
+          "code": "S3",
+          "stage": "feasibility-exploration",
+          "role": "decide"
+        },
+        {
+          "code": "S5",
+          "stage": "prototype-infrastructure",
+          "role": "implement"
+        },
+        {
+          "code": "S10",
+          "stage": "serving-validation",
+          "role": "validate"
+        }
+      ],
+      "stage_codes": [
+        "S3",
+        "S5",
+        "S10"
+      ],
+      "confidence": "medium"
+    },
+    {
+      "id": 323,
+      "slug": "audit-agent-harness-token-budgets-before-blaming-the-model",
+      "title": "Audit the Agent Harness's Own Token Budgets Before Blaming the Model",
+      "primary_group": "evaluation-quality-transfer-cost",
+      "secondary_groups": [],
+      "categories": [
+        "evaluation-benchmarking"
+      ],
+      "stages": [
+        {
+          "code": "S1",
+          "stage": "define-workload",
+          "role": "decide"
+        },
+        {
+          "code": "S2",
+          "stage": "baseline-evaluation-setup",
+          "role": "validate"
+        },
+        {
+          "code": "S11",
+          "stage": "final-comparison-release",
+          "role": "validate"
+        }
+      ],
+      "stage_codes": [
+        "S1",
+        "S2",
+        "S11"
+      ],
+      "confidence": "high"
     }
   ]
 }

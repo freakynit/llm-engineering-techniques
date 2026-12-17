@@ -10,9 +10,9 @@
 
 **Planner gate:** Active for post_training; for from_scratch, gated on capability signals; skipped for serving_only.
 
-**Members:** 15 primary · 25 secondary · [Back to catalog map](../catalog-map.md)
+**Members:** 16 primary · 26 secondary · [Back to catalog map](../catalog-map.md)
 
-**Stage coverage:** `S1 define-workload` (4), `S2 baseline-evaluation-setup` (2), `S3 feasibility-exploration` (1), `S5 prototype-infrastructure` (2), `S6 small-controlled-studies` (9), `S9 post-training` (13), `S10 serving-validation` (5), `S11 final-comparison-release` (4)
+**Stage coverage:** `S1 define-workload` (4), `S2 baseline-evaluation-setup` (2), `S3 feasibility-exploration` (1), `S5 prototype-infrastructure` (2), `S6 small-controlled-studies` (10), `S9 post-training` (15), `S10 serving-validation` (6), `S11 final-comparison-release` (4)
 
 ## Primary Techniques
 
@@ -106,6 +106,12 @@
 - **Skip when:** Models with reliable native budget adherence; streaming token-level APIs that forbid server-side phase switching; non-thinking mode.
 - **Failure modes:** Double-counted close tokens; speculative burst overshoot past max_new; reserve starving hard problems; client seeing two generations stitched as one. ### Scheduling-side companion: reasoning-effort KV budgets and the mid-reasoning EOS guard (Quasar 0053/0003)
 
+### `300` `adaptive-entropy-sparing-for-efficient-reasoning` — Adaptive Entropy-Sparing (AES) for Efficient Reasoning (`S6,S9,S10` · `high`)
+- **Decision:** Whether to suppress reasoning verbosity via uniform trajectory length penalties, static token-blacklist penalties, or localized high-entropy suffix advantage shaping.
+- **Costs/tradeoffs:** Requires computing/storing per-token vocabulary entropy during rollouts; adds two shaping hyperparameters (q, β_AES); inactive on prompts where all G rollouts fail.
+- **Skip when:** No verifiable reward or multi-sample group per prompt; failure mode is low-entropy verbatim repetition rather than high-entropy branching; model already operates near minimal reasoning length.
+- **Failure modes:** Setting q too low (e.g. 0.60) or β_AES too high (>2.5) over-suppresses productive exploration and erodes hard-task accuracy; low-entropy verbatim loops evade the high-entropy filter; static token-list shortcuts can break math accuracy if a domain-critical token enters the penalty set.
+
 ## Key Relationships
 
 ### Hard prerequisites (`requires`)
@@ -117,6 +123,8 @@
 ### Alternatives (`alternative_to`)
 
 - `73` `parallel-domain-reinforcement-learning-before-consolidation` ↔ alternative to ↔ `128` `full-vocabulary-on-policy-distillation-with-heterogeneous-teachers` *(cross-group: [distillation-teachers](distillation-teachers.md))* [when: Full-vocabulary scoring is affordable and stable supervision is preferred.] — DeepSeek replaces mixed-RL consolidation with full-vocabulary OPD, an alternative consolidation route for the same specialists. (`reported`)
+- `76` `reasoning-effort-control-with-token-budgets-and-turn-penalties` ↔ alternative to ↔ `300` `adaptive-entropy-sparing-for-efficient-reasoning` [when: Verifiable RL/GRPO overthinking suppression vs prompt-conditioned effort tiers] — AES localizes credit reduction to high-entropy suffix tokens past T_ref instead of applying uniform trajectory length/turn penalties. (`reported`)
+- `77` `relative-quantile-baselines-and-reward-order-preservation` ↔ alternative to ↔ `300` `adaptive-entropy-sparing-for-efficient-reasoning` [when: GRPO/RL group sampling with variable trajectory lengths] — Both use an in-group efficient length reference to avoid penalizing concise solutions, but AES restricts advantage reduction to top-q high-entropy suffix tokens. (`inferred`)
 - `78` `domain-specific-outcome-rewards-and-behavioral-penalties` ↔ alternative to ↔ `79` `rubric-based-pairwise-reward-with-verbosity-limits` [when: Rubric pairwise judging replaces executable outcome checks.] — Rubric-based pairwise reward is the fallback signal where domain outcome rewards cannot be executed. (`inferred`)
 - `79` `rubric-based-pairwise-reward-with-verbosity-limits` ↔ alternative to ↔ `203` `actor-trained-generative-reward-model` [when: A task needs rubric-guided scoring rather than rule verification.] — 203 makes the actor itself the generative judge trained by RL while 79 uses an agentic judge producing rubrics and binary comparisons. (`inferred`)
 
@@ -151,3 +159,4 @@
 - `214` `contest-rating-estimation-from-sampled-submission-sequences` *(primary: [evaluation-quality-transfer-cost](evaluation-quality-transfer-cost.md))*
 - `215` `informal-solution-guidance-for-formal-proof-agents` *(primary: [evaluation-quality-transfer-cost](evaluation-quality-transfer-cost.md))*
 - `217` `budgeted-agentic-search-versus-fixed-retrieval` *(primary: [evaluation-quality-transfer-cost](evaluation-quality-transfer-cost.md))*
+- `302` `module-decoupled-on-policy-distillation-for-hybrid-moe` *(primary: [distillation-teachers](distillation-teachers.md))*

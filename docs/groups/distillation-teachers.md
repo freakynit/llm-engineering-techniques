@@ -10,9 +10,9 @@
 
 **Planner gate:** Gated on available_teachers being provided; skipped for serving_only.
 
-**Members:** 10 primary · 5 secondary · [Back to catalog map](../catalog-map.md)
+**Members:** 12 primary · 5 secondary · [Back to catalog map](../catalog-map.md)
 
-**Stage coverage:** `S2 baseline-evaluation-setup` (1), `S5 prototype-infrastructure` (2), `S6 small-controlled-studies` (7), `S9 post-training` (9), `S11 final-comparison-release` (2)
+**Stage coverage:** `S2 baseline-evaluation-setup` (1), `S5 prototype-infrastructure` (2), `S6 small-controlled-studies` (9), `S9 post-training` (13), `S10 serving-validation` (1), `S11 final-comparison-release` (2)
 
 ## Primary Techniques
 
@@ -76,6 +76,18 @@
 - **Skip when:** When direct evidence (logit matching, released training data, documented teacher use) exists, forensics are unnecessary. When checkpoints are not both available, the within-model control is impossible.
 - **Failure modes:** Cherry-picked prompts selected by the same author, unreleased code, conflating imitation with contract violation, and treating an over-amplified habit as proof of a specific teacher.
 
+### `301` `context-separated-adaptive-supervised-anchoring-opsd` — Context-Separated Adaptive Supervised Anchoring for On-Policy Self-Distillation (SDS) (`S6,S9` · `medium`)
+- **Decision:** How to supply canonical ground-truth supervision during on-policy self-distillation without collapsing general reasoning or manually scheduling an SFT warmup cutoff.
+- **Costs/tradeoffs:** One extra student forward pass per step (~30-40% overhead over a single OPSD step); requires canonical ground-truth targets y* alongside prompts.
+- **Skip when:** Cold-start student rollouts already stay inside teacher support (pure OPSD suffices and preserves slightly more base capability); canonical ground-truth demonstrations y* are unavailable; extra student forward pass cannot fit step budget.
+- **Failure modes:** Computing canonical CE under rollout prefixes ŷ_<t destroys general reasoning (AIME24 -> 3.33%); setting α too high (e.g. 0.5) suppresses on-policy exploration and hurts both task accuracy and retention; binary exact-match similarity is too sparse for multi-step tasks.
+
+### `302` `module-decoupled-on-policy-distillation-for-hybrid-moe` — Module-Decoupled On-Policy Distillation for Hybrid-Attention MoE Efficiency (`S6,S9,S10` · `medium`)
+- **Decision:** Whether to apply uniform post-training pressure across all transformer modules or decouple KL anchoring and update scope between attention (linear + sparse) and MoE/MLP blocks.
+- **Costs/tradeoffs:** Requires module-specific hyperparameter/KL tuning and expensive multi-seed agentic evaluation; training at xhigh alone can degrade low-effort tiers.
+- **Skip when:** Dense non-hybrid models where uniform LoRA/full-param KL already preserves agentic accuracy; single-turn non-agentic workloads; training pipelines unable to configure per-module KL/parameter freezes.
+- **Failure modes:** Over-compressing untested reasoning_effort tiers (GPQA-Diamond low drops 2.02pp on Swift-Qwen4); missing linear-attention projection targets in standard LoRA configs that only hit q/k/v/o; undocumented mismatch between conceptual module recipe and actual changed tensors in released weights.
+
 ## Key Relationships
 
 ### Hard prerequisites (`requires`)
@@ -88,6 +100,7 @@
 - `73` `parallel-domain-reinforcement-learning-before-consolidation` ↔ alternative to ↔ `128` `full-vocabulary-on-policy-distillation-with-heterogeneous-teachers` *(cross-group: [policy-reward-reasoning-budget](policy-reward-reasoning-budget.md))* [when: Full-vocabulary scoring is affordable and stable supervision is preferred.] — DeepSeek replaces mixed-RL consolidation with full-vocabulary OPD, an alternative consolidation route for the same specialists. (`reported`)
 - `81` `multi-teacher-on-policy-distillation-with-sampled-token-scoring` ↔ alternative to ↔ `128` `full-vocabulary-on-policy-distillation-with-heterogeneous-teachers` [when: Full-vocabulary teacher scoring is affordable and support overlap is limited.] — Sampled-token MOPD trades richer full-distribution supervision for one scalar per token, unlike full-vocabulary OPD. (`reported`)
 - `81` `multi-teacher-on-policy-distillation-with-sampled-token-scoring` ↔ alternative to ↔ `262` `jump-length-curriculum-then-fixed-trajectory-distillation` *(cross-group: [optimization-gradients](optimization-gradients.md))* [when: Different domains but same decision] — Both choose what the student imitates: sampled teacher tokens scored on-policy versus a frozen model's trajectory displacements. (`inferred`)
+- `147` `teacher-distribution-sft-warmup-before-on-policy-distillation` ↔ alternative to ↔ `301` `context-separated-adaptive-supervised-anchoring-opsd` [when: When unadapted student rollouts fall outside teacher support] — SDS replaces a hard two-stage SFT-then-OPSD warmup with continuous, alignment-weighted canonical anchoring in a separate forward pass, outperforming SFT->OPSD on both acquisition and AIME24 retention in Qwen3-4B ablations. (`reported`)
 
 ### Validation & probes (`validates`)
 

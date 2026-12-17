@@ -10,7 +10,7 @@
 
 **Planner gate:** Active for from_scratch/continued_pretraining; skipped for frozen checkpoints or dense architecture (except non-MoE entries).
 
-**Members:** 14 primary · 18 secondary · [Back to catalog map](../catalog-map.md)
+**Members:** 14 primary · 20 secondary · [Back to catalog map](../catalog-map.md)
 
 **Stage coverage:** `S3 feasibility-exploration` (1), `S4 baseline-design-freeze` (3), `S5 prototype-infrastructure` (3), `S6 small-controlled-studies` (12), `S7 pretraining-continued-training` (12), `S9 post-training` (1), `S10 serving-validation` (5)
 
@@ -108,7 +108,9 @@
 
 ### Alternatives (`alternative_to`)
 
+- `94` `rollout-driven-expert-placement-and-replication` ↔ alternative to ↔ `313` `decayed-lfu-expert-cache-victims-with-a-count-cap` *(cross-group: [kernels-compiler-bottlenecks](kernels-compiler-bottlenecks.md))* — Rollout-driven placement decides which experts are resident; a decayed-LFU rank decides the same thing online per token. (`inferred`)
 - `176` `sqrt-softplus-expert-routing-affinities` ↔ alternative to ↔ `255` `router-renormalization-calibration-for-expert-count-changes` [when: Both reshape routed expert weights] — Square-root softplus changes the affinity transform itself, while this technique recalibrates the post-top-k normalization; compare them at the same active count. (`inferred`)
+- `201` `anticipatory-routing-with-spike-triggered-rollback` ↔ alternative to ↔ `315` `learned-routing-oracle-for-expert-prefetch` *(cross-group: [serving-state-topology](serving-state-topology.md))* — Training-time anticipatory routing with rollback versus load-time prediction driving prefetch. (`inferred`)
 
 ## Also Relevant (Secondary Membership)
 
@@ -130,3 +132,5 @@
 - `207` `quantization-aware-low-precision-sparse-indexing` *(primary: [precision-lowbit](precision-lowbit.md))*
 - `265` `profile-guided-hot-expert-residency-with-cpu-cold-coexecution` *(primary: [kernels-compiler-bottlenecks](kernels-compiler-bottlenecks.md))*
 - `291` `two-term-residual-activation-decomposition-for-nvfp4-grouped-gemm` *(primary: [precision-lowbit](precision-lowbit.md))*
+- `302` `module-decoupled-on-policy-distillation-for-hybrid-moe` *(primary: [distillation-teachers](distillation-teachers.md))*
+- `304` `riemannian-constrained-optimization-exact-budget-compression` *(primary: [precision-lowbit](precision-lowbit.md))*

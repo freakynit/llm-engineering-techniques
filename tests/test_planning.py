@@ -393,9 +393,15 @@ def check_api():
     assert st == 400
     st, blk = http("POST", "/api/plan", fixture("edge_excluded_prereq"))
     assert any(x["code"] == "excluded_prerequisite" for x in blk["blockers"])
-    # existing behavior: home + bm25
+    # existing behavior: home + explore + graph + bm25
     st, _h = http("GET", "/")
     assert st == 200
+    st, exp = http("GET", "/explore")
+    assert st == 200 and "Knowledge Base" in exp.get("raw", "")
+    st, graph = http("GET", "/api/graph")
+    assert st == 200 and graph["total"] == len(graph["nodes"]) and len(graph["edges"]) == graph["relationships_count"]
+    assert len(graph["decision_groups"]) == 15 and len(graph["lifecycle_stages"]) == 11
+    assert graph["nodes"][0]["primary_group"] and isinstance(graph["nodes"][0]["stages"], list)
     st, kw = http("GET", "/api/techniques?q=KL+gradient")
     assert st == 200 and kw["count"] >= 1
     print(

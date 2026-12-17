@@ -10,9 +10,9 @@
 
 **Planner gate:** Active across workflows when serving/deployment is in scope.
 
-**Members:** 36 primary · 66 secondary · [Back to catalog map](../catalog-map.md)
+**Members:** 44 primary · 70 secondary · [Back to catalog map](../catalog-map.md)
 
-**Stage coverage:** `S1 define-workload` (2), `S3 feasibility-exploration` (13), `S4 baseline-design-freeze` (2), `S5 prototype-infrastructure` (26), `S6 small-controlled-studies` (7), `S9 post-training` (3), `S10 serving-validation` (36), `S11 final-comparison-release` (4)
+**Stage coverage:** `S1 define-workload` (2), `S3 feasibility-exploration` (20), `S4 baseline-design-freeze` (2), `S5 prototype-infrastructure` (34), `S6 small-controlled-studies` (7), `S9 post-training` (3), `S10 serving-validation` (44), `S11 final-comparison-release` (4)
 
 ## Primary Techniques
 
@@ -26,7 +26,7 @@
 - **Decision:** HBM/DRAM-resident KV vs SSD-backed KV with planned prefetch, given sparse working set.
 - **Costs/tradeoffs:** SSD latency/random-read limits, endurance, network fan-out; invasive exclusive controller control (unmount/dedicate device); planner complexity
 - **Skip when:** Dense attention or large selected working set; No trained lookahead indexer; SSD latency/endurance/network cannot meet SLO; Cheaper to add HBM/DRAM tier
-- **Failure modes:** Write corrupting filesystem metadata if device not dedicated; Miss rate/traffic rises with dense selection; Read stall on critical path when lookahead window insufficient
+- **Failure modes:** Hot working slice sized from a round number so it thrashes above a few thousand tokens and hides the benefit; store allocation sized for history while forgetting metadata; using a disk tier for decode when cold gathers are synchronous; treating a codec change as a capacity win when the row sizes are identical; forfeiting context shift or state save/restore without documenting it.
 
 ### `56` `state-aware-prefix-caching-for-hybrid-recurrent-and-global-attention` — State-Aware Prefix Caching for Hybrid Recurrent and Global Attention (`S5,S6,S10` · `medium`)
 - **Decision:** Prefix-cache granularity and joint state management for hybrid layers.
@@ -158,13 +158,13 @@
 - **Decision:** Allocate per-layer cache slots and select a miss path.
 - **Costs/tradeoffs:** Pinned RAM, bookkeeping and variable miss latency.
 - **Skip when:** Skip if all experts fit or host transfers dominate.
-- **Failure modes:** Evicting a current hit or updating only some planes corrupts results.
+- **Failure modes:** Uncapped frequency accumulator so stale phase-hot experts persist; evicting a current hit or updating only some weight planes (single-item list expanded below); naming an unregistered expert in the fetch plan (null source pointer under graph capture); computing a cold expert on the CPU above the ~2-4 routed-row crossover; expecting a cache-policy change to close a gap that is mostly oracle clairvoyance; a demand-read failure substituting zero expert weights.
 
 ### `233` `elastic-vmm-kv-growth-against-expert-cache` — Elastic CUDA Virtual Memory for KV Growth and Expert Residency (`S3,S5,S10` · `medium`)
 - **Decision:** Choose initial backing, growth increment and minimum expert residency.
 - **Costs/tradeoffs:** Mapping pauses, graph rebuilds and extra host transfers.
 - **Skip when:** Skip on unsupported drivers or when full preallocation fits comfortably.
-- **Failure modes:** Stale graph bindings or unbudgeted auxiliary arrays break extension.
+- **Failure modes:** Stale graph bindings or unbudgeted auxiliary arrays break the extension (single item expanded below); an allocation ordering that changes pool or slot counts and therefore outputs; shrinking a pool without recapturing; defining the growth floor from a headroom percentage instead of the reserve the graph needs after the cache allocates.
 
 ### `235` `grammar-transition-aware-speculative-verification` — Grammar-Constrained Verification Across Reasoning Boundaries (`S3,S5,S10` · `medium`)
 - **Decision:** Select when to activate masks and how to commit parser state.
@@ -230,7 +230,55 @@
 - **Decision:** Where a prefix-cache restore may land when the stack contains position-addressed auxiliary state, and what metadata a snapshot must carry to be restorable.
 - **Costs/tradeoffs:** One extra prefilled token per reused prefix; pinned snapshot memory reserved at startup; bookkeeping for positions, sequences, branch bytes and artifact headers.
 - **Skip when:** Pure attention KV caches with no position-addressed auxiliary state (restore at the LCP is safe); single-shot requests with no prefix reuse.
-- **Failure modes:** Restoring at p = L (stale MTP/indexer state for token L); snapshots without the sequence they were taken against; no drop-above after a rewind; restoring a disk artifact built with a different KV format or draft configuration; assuming the restored prefix needs no further prefill.
+- **Failure modes:** Restoring at p = L (single item expanded below); expecting partial recurrent rollback to work because snapshots exist - rollback covers only the last micro-batch; a ring so shallow that most divergent turns fall back; releasing host cells before the recurrent check so a failed truncation leaves live ranges invalidated; comparing restored and fresh continuations from one run while the replay micro-batch composition differs.
+
+### `306` `host-resident-kv-history-with-gpu-hot-slice` — Host-Resident KV History with an Explicit GPU Hot Slice (`S3,S5,S10` · `medium`)
+- **Decision:** Where the long-context KV history lives (VRAM vs host DRAM vs NVMe) and how much VRAM the hot working slice gets, instead of assuming the whole history is GPU-resident.
+- **Costs/tradeoffs:** Extra host RAM equal to the whole history (allocated at store construction), gather time on decode, loss of context-shift and state save/restore, and a working-slice size that must be re-derived whenever populated length grows.
+- **Skip when:** Context fits VRAM with the weights and expert cache; dense attention over the full history (gather cost dominates); server features that require context shift or state save/restore; short contexts where KV bytes do not bind.
+- **Failure modes:** Hot slice sized from a round number, so it thrashes above a few thousand tokens and hides the benefit; store allocation undersized because metadata was ignored; using NVMe as the third tier for decode and paying synchronous reads per cold gather; assuming a codec change buys capacity when the row sizes are identical; expecting context shift or state save/restore to work.
+
+### `307` `inverted-residency-gpu-kv-with-streamed-experts-during-prefill` — Inverted Residency: Keep KV on GPU Through Prefill and Stream Experts Instead (`S3,S5,S10` · `medium`)
+- **Decision:** Which side of the prefill memory trade is resident on the GPU: the KV history instead of a larger expert working set.
+- **Costs/tradeoffs:** Duplicated history in host RAM for the prefill session, permanently-held VRAM for the life of the store, a LONG-only profile that regresses short prompts, and a fallback path that can silently engage.
+- **Skip when:** Short contexts that never enter the long prefill phase (the extra host layers are a pure loss there); decode-dominated workloads; host RAM too small to hold both the duplicate history and the extra host-resident experts; any configuration where the resident buffer would permanently hold VRAM the decode expert cache needs.
+- **Failure modes:** Sizing the profile for 512K when host RAM only supports ~256K; leaving the extra host layers active for short prompts and paying ~15%; computing the released layers on the CPU instead of freeing them; assuming the resident allocation succeeded when the engine fell back; forgetting that the resident buffer duplicates history the host store already allocated.
+
+### `308` `layer-streamed-sparse-prefill-with-indexed-row-attention` — Layer-Streamed Sparse Prefill: Load Each Layer's History Once per Chunk (`S3,S5,S10` · `medium`)
+- **Decision:** The granularity at which host-backed KV history enters the GPU during prefill (per layer per chunk instead of per query tile per admission round trip) and whether attention evaluates a cell union or an indexed row list.
+- **Costs/tradeoffs:** Two full layer-history buffers per sparse layer, a GPU bitmap path, an indexed-rows attention kernel with its own numerics to qualify, and an authoritative-write contract that must not break host store semantics.
+- **Skip when:** Short contexts served from a fully GPU-resident cache; decode-only workloads; no indexed-rows attention kernel for the cache format; no cheap GPU-side selection bitmap.
+- **Failure modes:** Allocating layer buffers before the expert cache is released and then failing the reserve; bypassing the store's ownership/generation contract for dirty writeback; assuming indexed attention removes the union waste without an indexed kernel; summing overlapping CUPTI intervals; sizing the change against a 2000 tok/s target the hardware cannot reach.
+
+### `309` `prefill-phase-expert-cache-borrow-and-ubatch-scaling` — Borrow the Expert Cache at Prefill Phase Entry and Scale the Prefill Micro-Batch (`S3,S5,S10` · `medium`)
+- **Decision:** Whether one configuration serves both phases, or the engine time-shares VRAM between the decode expert cache and a larger prefill compute/streaming budget.
+- **Costs/tradeoffs:** A ~0.1 s transition inside TTFT, a snapshot/restore path for the cache, extra staging buffers, and a tuning surface that interacts with the host-store write batch and the launch-level phase gate.
+- **Skip when:** Short prompts that never reach the phase threshold; decode-only workloads; latency targets where a ~100 ms phase transition inside TTFT is unacceptable; VRAM so tight that the larger reserve cannot be made.
+- **Failure modes:** Sizing the store write batch from the initial micro-batch so the phase silently throws; using the decode micro-batch in the long profile and OOMing the graph reserve; pushing the micro-batch past the point where transfers already overlap and halving headroom for nothing; assuming a sub-threshold prompt entered the phase; treating CPU-MoE layer count as a RAM lever.
+
+### `314` `decode-phase-only-host-expert-pinning-with-eligibility-mask` — Pin Host Expert Memory for Decode Only, With a Per-Expert Eligibility Mask (`S5,S10` · `medium`)
+- **Decision:** When host expert memory is page-locked and which experts are eligible to be fetched, instead of pinning everything at load time.
+- **Costs/tradeoffs:** A per-transition registration and graph recapture cost charged inside TTFT, a budget that must be swept per workload mix, and a masking invariant that fails destructively if violated.
+- **Skip when:** All experts fit in VRAM; decode misses are already fully overlapped; a prefill-heavy workload where the transition cost never pays back; no way to recapture graphs safely.
+- **Failure modes:** Naming an unregistered expert in the fetch plan (null source pointer under graph capture); registering too many layers before the graph interaction is fixed; leaving registrations active across a prefill; counting a CPU-path expert as fetched so it is computed twice; choosing a budget so small no whole expert fits; relying on a sanitizer that cannot run against host-registered mappings.
+
+### `315` `learned-routing-oracle-for-expert-prefetch` — A Learned Routing Oracle Drives Expert Prefetch: Prefer a Small CPU Predictor (`S3,S5,S10` · `medium`)
+- **Decision:** Whether to prefetch experts speculatively from a learned predictor, and where that predictor runs and how big it may be.
+- **Costs/tradeoffs:** A predictor training and evaluation loop, a few MiB of host DRAM competing with the copy engine, per-layer and per-byte caps to tune, and a precision/byte-precision trade where only ~60% of prefetched bytes were useful in the release run.
+- **Skip when:** Experts are GPU-resident or transfers are fully hidden; no host DRAM budget for a predictor; workloads with unpredictable routing (open-ended novel content); no lead time available between the tap and the layer that consumes the prediction.
+- **Failure modes:** Predictor DRAM crossing the cliff where fetch bandwidth collapses; choosing taps by probe accuracy instead of lead time; wasting copy bandwidth on low-precision prefetch; letting the predictor change outputs (it must not); assuming offline MissRec gains transfer to throughput; switching thresholds without a matching benchmark; hard-failing when the predictor artifact is missing.
+
+### `316` `recurrent-state-snapshot-ring-for-divergent-multi-turn-turns` — A Bounded Recurrent-State Snapshot Ring Retains Prefixes Across Divergent Turns (`S3,S5,S10` · `medium`)
+- **Decision:** How multi-turn prefix reuse works when exact suffix rollback is architecturally impossible: snapshot-and-replay instead of truncate-and-keep.
+- **Costs/tradeoffs:** Snapshot bytes times ring depth per slot, periodic snapshot capture, a replay path with its own numerical caveat, and a documented fallback for old divergences.
+- **Skip when:** Pure attention models with exact prefix truncation; single-shot workloads; recurrent state too large to snapshot several times per slot; no way to keep replay numerics aligned to the original batches.
+- **Failure modes:** Expecting partial rollback to work because snapshots exist (rollback only covers the last micro-batch); releasing host cells before the recurrent check so a failed truncation leaves live ranges invalidated; comparing restored and fresh continuations from a single run while the replay micro-batch composition differs; sizing the ring so shallow that most turns fall back; dying on snapshot allocation failure instead of degrading.
+
+### `320` `demand-paged-expert-pack-with-a-bounded-host-victim-cache` — Demand-Paged Expert Packs: Byte-Exact Records of the Original Quantised Tensors (`S3,S5,S10` · `medium`)
+- **Decision:** Where expert weights live on the memory hierarchy's bottom tier (disk pack with a bounded host victim cache) and what guarantees the read path must give.
+- **Costs/tradeoffs:** Extra disk equal to the expert payload, a warmup cost, a bounded host victim cache, and a single-context restriction.
+- **Skip when:** The expert set fits host RAM; no fast local storage; multiple concurrent contexts needing independent paged state; a cold-start latency target that a warmup cannot pay for.
+- **Failure modes:** Assuming a direct-I/O flag bypasses the page cache when it may not; substituting zero weights on a read failure; reporting a warm repeated-workload number as a cold-start result; claiming full verification after a sampled check; running a second paged context without respecting the ownership guard; keeping an experiment that gave no repeatable gain.
 
 ## Key Relationships
 
@@ -241,6 +289,9 @@
 - `118` `kv-cache-tiering-by-global-and-swa-reuse-lifetime` → requires → `119` `bounded-sliding-window-kv-replay` [when: Bounded replay exists to reconstruct missing SWA state.] — 118's placement policy is viable only because 119 makes SWA misses cheap to recover. (`reported`)
 - `222` `online-iteration-time-cost-model-and-adaptive-pd-split-planner` → requires → `220` `symmetric-prefill-decode-disaggregation-with-online-phase-switching` [when: Planner issues online P/D split changes.] — 222's online split decisions require 220's symmetric P/D workers and compare-and-set role switching API to execute switches without restarts. (`reported`)
 - `266` `delta-prompt-suffix-submission-with-crc-verified-prefix-reuse` → requires → `56` `state-aware-prefix-caching-for-hybrid-recurrent-and-global-attention` — Suffix-only prefill is only safe with a restorable joint prefix state (verified LCP must map to checkpoint boundary). (`inferred`)
+- `273` `freeze-cuda-graph-workspaces-before-capture` → requires → `232` `gpu-managed-moe-expert-slot-cache` *(cross-group: [kernels-compiler-bottlenecks](kernels-compiler-bottlenecks.md))* — A captured graph freezes the expert slot tables that the slot cache owns, so the ordering contract must be explicit. (`inferred`)
+- `309` `prefill-phase-expert-cache-borrow-and-ubatch-scaling` → requires → `232` `gpu-managed-moe-expert-slot-cache` — Releasing the expert cache at phase entry requires a cache whose allocation can be snapshotted and restored. (`reported`)
+- `314` `decode-phase-only-host-expert-pinning-with-eligibility-mask` → requires → `273` `freeze-cuda-graph-workspaces-before-capture` *(cross-group: [kernels-compiler-bottlenecks](kernels-compiler-bottlenecks.md))* — Enabling or releasing registrations invalidates and recaptures the decode graph. (`reported`)
 
 ### Conflicts (`conflicts_with`)
 
@@ -248,13 +299,23 @@
 
 ### Alternatives (`alternative_to`)
 
+- `10` `kv-outer-sparse-prefill-with-query-gathering` ↔ alternative to ↔ `308` `layer-streamed-sparse-prefill-with-indexed-row-attention` *(cross-group: [kernels-compiler-bottlenecks](kernels-compiler-bottlenecks.md))* — KV-outer query gathering and layer-streamed indexed-row attention are two different ways to make the sparse prefill read the selected cells once. (`inferred`)
 - `52` `standalone-attention-indexer-placement-on-supernodes` ↔ alternative to ↔ `62` `dedicated-indexer-rank-in-a-persistent-decode-pipeline` [when: Fast interconnect; indexer on critical path.] — 52 dedicates a device group on supernodes; 62 dedicates one rank inside Fast MegaEngine persistent pipeline. Related placements, different granularities/configurations; 62 cites 52's measurement as supporting, not ablation. (`reported`)
 - `55` `ssd-backed-kv-cache-with-lookahead-driven-asynchronous-reads` ↔ alternative to ↔ `56` `state-aware-prefix-caching-for-hybrid-recurrent-and-global-attention` [when: Hybrid recurrent model vs sparse-attention KV model.] — 55 offloads sparse KV blocks to SSD; 56 reuses joint recurrent+attention prefix state. Different architectures—alternative state-tiering levers, not substitutes within one model. (`inferred`)
 - `55` `ssd-backed-kv-cache-with-lookahead-driven-asynchronous-reads` ↔ alternative to ↔ `221` `decoupled-shared-host-memory-kv-pool-with-async-queue-time-fetch` [when: Choosing between host-DRAM RDMA Shared L2 vs. SSD-backed L3 KV storage.] — 221 keeps the working set in deduplicated host DRAM over RDMA for sub-second TTFT, whereas 55 tiers to NVMe SSD when total history exceeds cluster DRAM. (`reported`)
+- `57` `replaying-accepted-draft-inputs-to-restore-recurrent-decode-state` ↔ alternative to ↔ `316` `recurrent-state-snapshot-ring-for-divergent-multi-turn-turns` *(cross-group: [speculative-decoding](speculative-decoding.md))* — Replaying accepted draft inputs on chip versus restoring a stored recurrent snapshot and replaying the suffix. (`inferred`)
 - `58` `cache-aware-session-affinity-and-serving-admission-budgets` ↔ alternative to ↔ `224` `prefill-time-kv-cost-routing-and-global-hrrn-queue` [when: Choosing between static cache-aware session affinity vs. dynamic prefill-time cost routing with peer pulls.] — 58 pins sessions to clusters/workers for locality, whereas 224 dynamically trades locality against backlog, queue-hidden peer fetch time, and copy price λ. (`reported`)
+- `169` `snapshot-based-speculative-rollback-for-recurrent-state` ↔ alternative to ↔ `316` `recurrent-state-snapshot-ring-for-divergent-multi-turn-turns` *(cross-group: [speculative-decoding](speculative-decoding.md))* — Snapshot-and-replay across a divergent turn versus snapshot per draft boundary inside one speculative round. (`inferred`)
 - `198` `heterogeneous-paged-kv-with-fixed-request-state` ↔ alternative to ↔ `233` `elastic-vmm-kv-growth-against-expert-cache` [when: Choosing the address layout] — Compare contiguous virtual reservation with explicit KV paging. (`inferred`)
+- `201` `anticipatory-routing-with-spike-triggered-rollback` ↔ alternative to ↔ `315` `learned-routing-oracle-for-expert-prefetch` *(cross-group: [backbone-moe-stability](backbone-moe-stability.md))* — Training-time anticipatory routing with rollback versus load-time prediction driving prefetch. (`inferred`)
 - `221` `decoupled-shared-host-memory-kv-pool-with-async-queue-time-fetch` ↔ alternative to ↔ `247` `rdma-kv-handoff-with-layout-and-digest-validation` [when: Direct GPU-to-GPU hand-off versus a shared host-memory pool] — One moves KV directly between GPU memories over RDMA, the other decouples KV into a shared host pool with deduplication; they trade transfer latency against capacity and reuse. (`inferred`)
+- `221` `decoupled-shared-host-memory-kv-pool-with-async-queue-time-fetch` ↔ alternative to ↔ `306` `host-resident-kv-history-with-gpu-hot-slice` — A single-node pageable host store with a GPU hot slice versus a cluster-wide RDMA host pool fetched at queue time. (`inferred`)
 - `230` `sealkv-trellis-cache-with-guarded-tail` ↔ alternative to ↔ `248` `activation-contexts-as-typed-latent-content-parts` *(cross-group: [precision-lowbit](precision-lowbit.md))* [when: Both shrink long-context KV] — Trellis quantization compresses stored KV numerically while activation contexts replace input rows with learned latent rows; they can be evaluated against each other at equal token budget. (`inferred`)
+- `232` `gpu-managed-moe-expert-slot-cache` ↔ alternative to ↔ `320` `demand-paged-expert-pack-with-a-bounded-host-victim-cache` — A host-RAM slot cache versus a disk pack with a bounded host victim cache in front of it. (`reported`)
+- `265` `profile-guided-hot-expert-residency-with-cpu-cold-coexecution` ↔ alternative to ↔ `314` `decode-phase-only-host-expert-pinning-with-eligibility-mask` *(cross-group: [kernels-compiler-bottlenecks](kernels-compiler-bottlenecks.md))* — Register decode-phase host experts for fetch versus co-executing cold experts on the CPU. (`inferred`)
+- `265` `profile-guided-hot-expert-residency-with-cpu-cold-coexecution` ↔ alternative to ↔ `315` `learned-routing-oracle-for-expert-prefetch` *(cross-group: [kernels-compiler-bottlenecks](kernels-compiler-bottlenecks.md))* — A measured routing profile at load time versus an online learned predictor at decode time. (`inferred`)
+- `265` `profile-guided-hot-expert-residency-with-cpu-cold-coexecution` ↔ alternative to ↔ `320` `demand-paged-expert-pack-with-a-bounded-host-victim-cache` *(cross-group: [kernels-compiler-bottlenecks](kernels-compiler-bottlenecks.md))* — Demand-paged disk experts versus CPU co-execution of cold experts. (`inferred`)
+- `307` `inverted-residency-gpu-kv-with-streamed-experts-during-prefill` ↔ alternative to ↔ `308` `layer-streamed-sparse-prefill-with-indexed-row-attention` — One holds the history GPU-resident for the whole prefill; the other streams it per layer per chunk. Both attack the per-tile host admission cost. (`reported`)
 
 ### Validation & probes (`validates`)
 
@@ -334,3 +395,7 @@
 - `293` `l2-eviction-class-hints-for-streaming-decode` *(primary: [kernels-compiler-bottlenecks](kernels-compiler-bottlenecks.md))*
 - `298` `kernel-copied-step-mailbox-and-per-mode-graph-banks` *(primary: [kernels-compiler-bottlenecks](kernels-compiler-bottlenecks.md))*
 - `299` `bpe-merge-rank-static-draft-vocabulary` *(primary: [speculative-decoding](speculative-decoding.md))*
+- `305` `delta-tensor-gguf-splicing-and-ssd-ngram-table-decoupling` *(primary: [precision-lowbit](precision-lowbit.md))*
+- `313` `decayed-lfu-expert-cache-victims-with-a-count-cap` *(primary: [kernels-compiler-bottlenecks](kernels-compiler-bottlenecks.md))*
+- `317` `execution-configuration-dependent-numerics-disclosure` *(primary: [evaluation-quality-transfer-cost](evaluation-quality-transfer-cost.md))*
+- `322` `per-visit-latent-kv-rank-and-format-assignment-with-slot-level-validation` *(primary: [attention-position-longrange](attention-position-longrange.md))*

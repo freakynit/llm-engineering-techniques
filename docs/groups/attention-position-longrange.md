@@ -10,9 +10,9 @@
 
 **Planner gate:** Active for from_scratch/continued_pretraining (skipped for frozen checkpoint_adaptation); sparse/long-context entries gate on context_length_tokens >= 16384 when specified.
 
-**Members:** 29 primary · 39 secondary · [Back to catalog map](../catalog-map.md)
+**Members:** 33 primary · 41 secondary · [Back to catalog map](../catalog-map.md)
 
-**Stage coverage:** `S1 define-workload` (1), `S2 baseline-evaluation-setup` (1), `S3 feasibility-exploration` (6), `S4 baseline-design-freeze` (15), `S5 prototype-infrastructure` (10), `S6 small-controlled-studies` (11), `S7 pretraining-continued-training` (17), `S8 context-modality-adaptation` (9), `S9 post-training` (2), `S10 serving-validation` (14), `S11 final-comparison-release` (1)
+**Stage coverage:** `S1 define-workload` (1), `S2 baseline-evaluation-setup` (1), `S3 feasibility-exploration` (10), `S4 baseline-design-freeze` (15), `S5 prototype-infrastructure` (14), `S6 small-controlled-studies` (11), `S7 pretraining-continued-training` (17), `S8 context-modality-adaptation` (9), `S9 post-training` (2), `S10 serving-validation` (18), `S11 final-comparison-release` (1)
 
 ## Primary Techniques
 
@@ -182,13 +182,37 @@
 - **Decision:** Indexer top-k algorithm contract: deterministic exact vs atomic approximate selection.
 - **Costs/tradeoffs:** Tie-revisit work at boundary scores; cooperative variant complexity (spin barrier, co-residency cap).
 - **Skip when:** Selection feeding only approximate training heuristics where variance is acceptable and measured.
-- **Failure modes:** Timeout fallback changing tie semantics; histogram bin edge nondeterminism; prewarm skipped so first 128K pays compile stall.
+- **Failure modes:** Reintroducing nondeterminism through a timeout/recompute fallback (single item expanded below); accepting a threshold-selected row without the exact count condition so selected sets drift; forgetting the tie-break/causal constraints in a compacted path; adversarial tie-dense rows forcing fallback on most rows and erasing the win; misreading a cache format's element packing when modelling scores.
 
 ### `289` `raw-key-ring-indexer-state-with-rollback-safe-verify-width` — Raw-Key Ring Indexer State with a Rollback-Safe Verify Width (`S3,S5,S10` · `medium`)
 - **Decision:** How much indexer state to keep and how wide a speculative verify batch may be before the incremental indexer state becomes inconsistent.
 - **Costs/tradeoffs:** A coupled sizing invariant that must be re-derived whenever block size, ring size or verify width changes; extra care for dense-shortcut boundary conditions.
 - **Skip when:** No speculative verification (prefill-only or plain decode); indexer state already small relative to KV; contexts whose block count fits the selection budget (dense shortcut, indexer scores unused).
 - **Failure modes:** Verify width chosen wider than the ring can protect; block reduction lookback larger than assumed; rejecting a block whose key was derived from already-overwritten raw keys; assuming block keys of rejected positions are valid.
+
+### `310` `threshold-predicted-topk-with-exact-verification` — Threshold-Predicted Top-k with an Exact Verification Bound and Per-Row Fallback (`S3,S5,S10` · `medium`)
+- **Decision:** How top-k block selection is computed (sampled threshold with a proof obligation and per-row fallback instead of a full exact merge or an unverified approximation).
+- **Costs/tradeoffs:** A sampled pass over each row, a bounded candidate buffer, a fallback path that must stay correct, and an acceptance condition that must be re-derived if k, the cap or the tie rule changes.
+- **Skip when:** Selection is not a measured bottleneck; candidate counts near k (nothing to compact); score distributions dominated by ties so almost every row falls back; no exact reference path to fall back to.
+- **Failure modes:** Accepting a row without the exact count condition, so the selected set silently drifts; forgetting the tie-break/causal constraints in the compacted path; adversarial rows forcing fallback on most rows and losing the win; reusing a faster fusion variant that is slower in practice; misreading the cache format's element packing when modelling scores.
+
+### `311` `tensor-core-indexer-scoring-with-exact-fallback` — Tensor-Core Indexer Scoring Behind a Query-Row Gate, With an Exact Legacy Fallback (`S3,S5,S10` · `high`)
+- **Decision:** Whether indexer scoring precision and implementation may differ from the reference as long as the selection contract and an agreed agreement rate hold.
+- **Costs/tradeoffs:** An approximation that must be measured and disclosed, an extra reference path in the evaluation harness, a gate threshold to tune, and dequantisation work for pooled representatives.
+- **Skip when:** Short contexts or small query batches below the gate; no FP32 reference scorer to bound the agreement; selection budget so tight that FP16 boundary flips change results materially.
+- **Failure modes:** Reporting the speedup without the agreement rate; choosing the gate without measurement; assuming the score kernel is still the bottleneck after the move; letting the FP16 boundary flips propagate into selection budgets or tie order; trusting an earlier per-token ceiling projection that ignored the merge.
+
+### `312` `adaptive-prefill-tile-width-with-a-bounded-union-cap` — Adaptive Prefill Tile Width Under a Bounded Attention-Union Cap (`S3,S5,S10` · `medium`)
+- **Decision:** How big a prefill query tile to run and what bounds its attention workspace, per populated context length rather than as one global constant.
+- **Costs/tradeoffs:** A graph dimension that now depends on populated length, a tighter bound to reason about, and a dense short-context path to maintain alongside the adaptive one.
+- **Skip when:** Dense attention (no selection union to bound); one fixed context length served always; no bitmap selector or GPU-side union builder; decode-only workloads.
+- **Failure modes:** Deriving the width from allocated capacity instead of populated length; widening the tile without raising the cap, which truncates the union; using a compact narrow tile plus id-list D2H at short contexts and paying an order of magnitude more selector traffic; forgetting the width in the graph cache key; expecting the bounded tile to fix quadratic selection compute.
+
+### `322` `per-visit-latent-kv-rank-and-format-assignment-with-slot-level-validation` — Per-Visit Latent-KV Rank and Format Assignment, Validated Slot by Slot (`S3,S5,S10` · `medium`)
+- **Decision:** Whether KV compression is uniform across the model or allocated per attention visit, and how a compression claim is validated.
+- **Costs/tradeoffs:** Per-visit configuration complexity, a retrieval suite that scores visits individually, state-restore compatibility checks, and a projected (not measured) memory model for the long-context layout.
+- **Skip when:** A single global-attention visit (nothing to allocate across); no validated retrieval test per visit; a sparse selector whose composition constraints exclude the intended setting.
+- **Failure modes:** Validating in aggregate and shipping a slot that retrieves nothing; switching a visit, basis, rank or format and reusing an existing session checkpoint; treating a projected memory ledger as a measured footprint; quoting a compression ratio whose retrieval was unresolved; combining latent KV with a sparse selector or a drafter the engine rejects; assuming a position limit implies validation at that length.
 
 ## Key Relationships
 
@@ -202,13 +226,19 @@
 - `105` `causal-encoder-decoder-with-prefill-bypass` → requires → `119` `bounded-sliding-window-kv-replay` *(cross-group: [serving-state-topology](serving-state-topology.md))* [when: Decoder prefill runs only over trailing window with replay fallback.] — 105's trailing-window initialization depends on bounded SWA replay behaviour detailed in 119. (`inferred`)
 - `181` `overlapping-kv-compression-with-lightning-indexing` → requires → `185` `joint-local-window-and-compressed-global-attention` [when: CSA queries cannot attend inside their unfinished compression group.] — 181's strict causality needs 185's window branch to expose recent tokens, which the report pairs with every CSA layer. (`reported`)
 - `182` `dense-attention-over-heavily-compressed-kv` → requires → `185` `joint-local-window-and-compressed-global-attention` [when: HCA queries cannot attend inside their unfinished compression group.] — 182's strict causality needs 185's window branch to expose recent tokens, which the report pairs with every HCA layer. (`reported`)
+- `311` `tensor-core-indexer-scoring-with-exact-fallback` → requires → `227` `teacher-forced-lossless-verification-for-speculative-decoding` *(cross-group: [evaluation-quality-transfer-cost](evaluation-quality-transfer-cost.md))* — The tensor-core path is approximate (82-88% exact rows vs an FP32 reference), so it needs a reference scorer and a declared tolerance to be evaluated at all. (`reported`)
 
 ### Alternatives (`alternative_to`)
 
 - `4` `block-scoring-and-learned-key-pooling-for-attention-indexers` ↔ alternative to ↔ `107` `nonoverlapping-main-kv-compression-with-derived-index-keys` [when: Deciding whether to pool only indexer keys or compress main KV sequence.] — 4 pools block/indexer keys while 107 compresses the main KV sequence itself, changing what main attention reads. (`inferred`)
 - `4` `block-scoring-and-learned-key-pooling-for-attention-indexers` ↔ alternative to ↔ `251` `ward-clustered-semantic-buckets-for-sparse-attention-indexing` [when: Both choose which keys a query attends to] — Learned key pooling with block scoring scores candidates directly, while this technique clusters keys hierarchically first; they compete on the same indexer budget. (`inferred`)
 - `8` `cross-layer-attention-indexer-lookahead` ↔ alternative to ↔ `106` `csa2-cross-layer-kv-sharing-and-index-reuse` [when: Choosing lookahead versus static Full/Reindex/Reuse sharing for sparse routing.] — 8 reuses/looks ahead selections across layers differently from 106's static mode schedule over shared compressed KV. (`inferred`)
+- `13` `raw-score-top-k-with-warp-local-heaps-or-packed-block-ids` ↔ alternative to ↔ `310` `threshold-predicted-topk-with-exact-verification` *(cross-group: [kernels-compiler-bottlenecks](kernels-compiler-bottlenecks.md))* — Raw-score top-k picks an implementation for the candidate count; the threshold path compacts the candidate set first. (`inferred`)
+- `107` `nonoverlapping-main-kv-compression-with-derived-index-keys` ↔ alternative to ↔ `322` `per-visit-latent-kv-rank-and-format-assignment-with-slot-level-validation` — Deriving index keys from compressed main KV versus compressing with a per-visit latent rank and format. (`inferred`)
+- `181` `overlapping-kv-compression-with-lightning-indexing` ↔ alternative to ↔ `322` `per-visit-latent-kv-rank-and-format-assignment-with-slot-level-validation` — Overlapping compressed KV with an indexer versus a per-visit latent basis with sparse selection. (`inferred`)
 - `188` `mixed-bf16-rotary-and-fp8-content-kv-cache` ↔ alternative to ↔ `274` `inplace-packed-fp4-pool-sparse-attention` *(cross-group: [precision-lowbit](precision-lowbit.md))* — mixed BF16-rotary/FP8-content storage vs packed-FP4 storage-only pool (`inferred`)
+- `244` `exact-tile-maximum-pruning-and-bounded-workspace-for-sparse-top-k` ↔ alternative to ↔ `310` `threshold-predicted-topk-with-exact-verification` *(cross-group: [kernels-compiler-bottlenecks](kernels-compiler-bottlenecks.md))* — Tile-maximum pruning and threshold prediction are two different exact shortcuts for the same selection step. (`reported`)
+- `244` `exact-tile-maximum-pruning-and-bounded-workspace-for-sparse-top-k` ↔ alternative to ↔ `312` `adaptive-prefill-tile-width-with-a-bounded-union-cap` *(cross-group: [kernels-compiler-bottlenecks](kernels-compiler-bottlenecks.md))* — Tile-maximum pruning bounds which candidates survive; a bounded union cap bounds how many cells the attention tile evaluates. Either bounds the work, from different sides. (`inferred`)
 
 ### Validation & probes (`validates`)
 
@@ -269,3 +299,5 @@
 - `278` `straddled-compression-group-mixed-chunk-122` *(primary: [serving-state-topology](serving-state-topology.md))*
 - `290` `asymmetric-hadamard-rotated-kv-codecs-with-exact-code-mma` *(primary: [precision-lowbit](precision-lowbit.md))*
 - `297` `prefix-snapshot-restore-boundary-below-lcp-for-mtp-state` *(primary: [serving-state-topology](serving-state-topology.md))*
+- `308` `layer-streamed-sparse-prefill-with-indexed-row-attention` *(primary: [serving-state-topology](serving-state-topology.md))*
+- `316` `recurrent-state-snapshot-ring-for-divergent-multi-turn-turns` *(primary: [serving-state-topology](serving-state-topology.md))*

@@ -10,9 +10,9 @@
 
 **Planner gate:** Gated on speculative_decoding=true or (priority='latency' and max_generation_tokens >= 512).
 
-**Members:** 21 primary · 6 secondary · [Back to catalog map](../catalog-map.md)
+**Members:** 22 primary · 7 secondary · [Back to catalog map](../catalog-map.md)
 
-**Stage coverage:** `S2 baseline-evaluation-setup` (1), `S3 feasibility-exploration` (8), `S5 prototype-infrastructure` (14), `S6 small-controlled-studies` (11), `S7 pretraining-continued-training` (1), `S9 post-training` (5), `S10 serving-validation` (21), `S11 final-comparison-release` (1)
+**Stage coverage:** `S2 baseline-evaluation-setup` (1), `S3 feasibility-exploration` (9), `S5 prototype-infrastructure` (14), `S6 small-controlled-studies` (11), `S7 pretraining-continued-training` (1), `S9 post-training` (5), `S10 serving-validation` (22), `S11 final-comparison-release` (1)
 
 ## Primary Techniques
 
@@ -68,7 +68,7 @@
 - **Decision:** Choose retrieval drafting and the threshold for preferring external matches.
 - **Costs/tradeoffs:** Index storage, lookup time and rejected verification work.
 - **Skip when:** Skip for low repetition or when history reuse is disallowed.
-- **Failure modes:** Cross-record copying or tokenizer mismatch produces invalid proposals; matches bleeding across requests without a sentinel; an open-addressed index saturating under long uptime; reading acceptance estimates as guarantees (the ceiling is ~0.97); reporting suffix-cache-on numbers as pure drafting gains.
+- **Failure modes:** Cross-record copying or tokenizer mismatch, matches bleeding across requests, open-addressed index saturating under uptime, reading acceptance estimates as guarantees, reporting suffix-cache-on numbers as pure drafting gains (single list expanded below); a rolling-hash draft table with a small match length or a maximum draft length beyond the verifier block; transferring a structured-output drafting win to open-ended tasks.
 
 ### `236` `adaptive-draft-vocabulary-hot-rows` — Adaptive Draft Vocabulary with Rolling Miss Counts and Hot Rows (`S3,S5,S10` · `medium`)
 - **Decision:** Choose vocabulary tiers, hot capacity and expansion policy.
@@ -110,7 +110,7 @@
 - **Decision:** Per-step verify width (compute spent) given draft confidences, batch size, and step-time cost.
 - **Costs/tradeoffs:** Confidence calibration burden; threshold sweep per model; multi-width graph pool memory.
 - **Skip when:** Drafter without calibrated confidences; single-width graphs where pruning forces recapture; very low concurrency where tail compute is free.
-- **Failure modes:** Miscalibrated confidences prune good tails; threshold copied across models; pruning interacting with ragged batches/graph buckets; a trim rule that conditions on the draft it is trimming (skews the output distribution); using one threshold for greedy and sampled proposals; arbitrating source selection on a trimmed width.
+- **Failure modes:** Pruning widths on one step's confidences without a floor (single item expanded below); claiming bit-exactness after switching to a batched verifier that is not bitwise identical to sequential verification; never allowing width zero; treating acceptance rate as evidence of exactness.
 
 ### `287` `cost-model-speculation-controller-with-online-latency-learning` — Cost-Model Speculation Controller with Online Latency and Acceptance Learning (`S3,S5,S6,S10` · `medium`)
 - **Decision:** Which draft source and verify width to use this round, and how much throughput to spend to keep the latency model and acceptance estimates identifiable.
@@ -134,13 +134,19 @@
 - **Decision:** Whether the verifier may commit a token the exact rejection-sampling rule would reject, and at what target entropy that permission applies.
 - **Costs/tradeoffs:** Gives up exact target-distribution parity when enabled; needs its own evaluation (TVD/KLD, quality suites); two more thresholds to tune; results are not comparable with lossless runs.
 - **Skip when:** Any deployment that requires exact target-distribution parity (audit, evaluation baselines, regression gates); greedy-only pipelines with an already-saturated acceptance rate; when the acceptance loss is actually a drafter-quality problem.
-- **Failure modes:** Reporting relaxed-mode results as lossless; tuning the threshold on one truncation setting and reusing it under another (entropy scale depends on top_k/top_p/min_p); gating on drafter confidence instead of target entropy; leaving it enabled in an evaluation baseline.
+- **Failure modes:** Shipping a relaxed gate without declaring the gate (single item expanded below); quoting an acceptance rate (e.g. 75%) as evidence of exactness while the continuation still diverges from golden; reusing a gate threshold and margin after pool/slot counts, batch composition, graph shape or instrumentation change.
 
 ### `299` `bpe-merge-rank-static-draft-vocabulary` — BPE Merge-Rank Static Draft Vocabulary: Special Tokens First, Then the Lowest Token IDs (`S3,S5,S10` · `medium`)
 - **Decision:** Whether the draft head uses the full vocabulary, a static merge-rank subset, or a dynamic hot-row ring — and how large the static subset is.
 - **Costs/tradeoffs:** A static set with no self-healing on misses; a per-tokenizer coverage measurement before trusting the heuristic; gather + id-map bookkeeping; coverage gaps for non-English scripts and rare tokens.
 - **Skip when:** Tokenizers whose vocabulary ordering does not encode frequency (the low-ID premise fails); workloads where rare/unseen tokens are common enough to break draft chains; when the draft head is not a bandwidth bottleneck (small vocab, large batch).
 - **Failure modes:** Omitting special tokens (template tokens missing from the draft path); assuming low IDs are hot on a tokenizer that does not order by merge rank; reusing the 98–99% figure as an acceptance rate; stale or inconsistent id maps between draft sampling, penalties and token counts; chains breaking on rare identifiers.
+
+### `321` `fixed-size-rolling-hash-draft-table-for-ngram-speculation` — Fixed-Size Rolling-Hash Draft Table: Constant-Memory N-Gram Speculation (`S3,S10` · `medium`)
+- **Decision:** Whether speculation uses a learned drafter at all, or a constant-memory hash table whose draft length is chosen per workload.
+- **Costs/tradeoffs:** A tuning surface that is workload-sensitive, mutual exclusivity with other speculative methods, startup-only configuration, and behaviour that degrades on novel prose.
+- **Skip when:** Novel-prose workloads (few proposals); an existing drafter already covers the repetition; a speculative configuration already active (mutually exclusive); a sparse selection mode that rejected drafts would invalidate; a deployment that cannot restart to change the setting.
+- **Failure modes:** Choosing a small match length; a maximum draft length beyond the verifier block size, so the draft is silently clamped; expecting gains on novel prose; combining it with a sparse selection path that rejected drafts would break; assuming a structured-output win transfers to open-ended tasks; treating an unvalidated long-context path as validated.
 
 ## Key Relationships
 
@@ -159,12 +165,16 @@
 - `38` `rollout-anchor-replay-for-speculative-decoding` ↔ alternative to ↔ `250` `shared-backbone-drafting-with-shallow-depth-extension-gating` [when: Reusing target computation rather than replaying anchors] — Both avoid a separate draft network, one by replaying anchor inputs and the other by drafting at shallow loop depth. (`inferred`)
 - `57` `replaying-accepted-draft-inputs-to-restore-recurrent-decode-state` ↔ alternative to ↔ `169` `snapshot-based-speculative-rollback-for-recurrent-state` [when: Hybrid/recurrent model with speculative verification and rejected suffixes.] — 169 saves/restores full recurrent state at draft boundaries; 57 replays accepted projected inputs to rebuild state. 169's detail names replay as alternative it avoids; 57 reports state-caching baselines beaten/sub-linear. Choose by state-traffic vs replay-compute crossover. (`reported`)
 - `57` `replaying-accepted-draft-inputs-to-restore-recurrent-decode-state` ↔ alternative to ↔ `288` `deferred-in-register-fold-of-verified-recurrent-columns` [when: Replay reconstructs the accepted boundary on chip from cached inputs; record-then-fold commits by replaying accepted columns into the state slot.] — Both avoid per-position state snapshots when committing a partially accepted draft window. (`inferred`)
+- `57` `replaying-accepted-draft-inputs-to-restore-recurrent-decode-state` ↔ alternative to ↔ `316` `recurrent-state-snapshot-ring-for-divergent-multi-turn-turns` *(cross-group: [serving-state-topology](serving-state-topology.md))* — Replaying accepted draft inputs on chip versus restoring a stored recurrent snapshot and replaying the suffix. (`inferred`)
 - `111` `dspark-markov-drafting-and-confidence-scheduled-verification` ↔ alternative to ↔ `234` `two-tier-suffix-continuation-drafting` [when: Repeated text spans] — Suffix matches can substitute for a neural proposal. (`inferred`)
 - `169` `snapshot-based-speculative-rollback-for-recurrent-state` ↔ alternative to ↔ `288` `deferred-in-register-fold-of-verified-recurrent-columns` [when: Snapshot rollback stores full state copies per boundary; record-then-fold stores per-column inputs and folds only the accepted prefix.] — Competing strategies for the same recurrent-rollback problem with opposite memory/side-effect tradeoffs. (`inferred`)
+- `169` `snapshot-based-speculative-rollback-for-recurrent-state` ↔ alternative to ↔ `316` `recurrent-state-snapshot-ring-for-divergent-multi-turn-turns` *(cross-group: [serving-state-topology](serving-state-topology.md))* — Snapshot-and-replay across a divergent turn versus snapshot per draft boundary inside one speculative round. (`inferred`)
 - `234` `two-tier-suffix-continuation-drafting` ↔ alternative to ↔ `249` `lora-self-drafting-schedules-with-lossy-draft-exact-verify` [when: Where the draft distribution comes from] — Suffix drafting proposes from live history and a corpus, while self-drafting proposes from the target's own adapted weights; they compete for the same acceptance budget. (`inferred`)
+- `234` `two-tier-suffix-continuation-drafting` ↔ alternative to ↔ `321` `fixed-size-rolling-hash-draft-table-for-ngram-speculation` — A fixed rolling-hash n-gram table versus a suffix automaton or suffix array over live history and a corpus. (`reported`)
 - `236` `adaptive-draft-vocabulary-hot-rows` ↔ alternative to ↔ `275` `clock2-dynamic-frspec-tail-ring` — static-graph + CLOCK-2 tail ring vs rolling hot-row tiers with graph updates (`reported`)
 - `236` `adaptive-draft-vocabulary-hot-rows` ↔ alternative to ↔ `283` `draft-head-precision-by-verification-role` *(cross-group: [precision-lowbit](precision-lowbit.md))* — private quantized draft head vs compact hot-row head (`inferred`)
 - `236` `adaptive-draft-vocabulary-hot-rows` ↔ alternative to ↔ `299` `bpe-merge-rank-static-draft-vocabulary` [when: One expands tiers dynamically from observed coverage; this one fixes a static set from tokenizer merge-rank order.] — Static merge-rank subset versus dynamic hot-row growth for the same restricted draft head. (`inferred`)
+- `264` `hybrid-neural-plus-suffix-automaton-burst-speculation` ↔ alternative to ↔ `321` `fixed-size-rolling-hash-draft-table-for-ngram-speculation` — Suffix-automaton bursts versus a hash table of n-gram continuations, on opposite sides of the memory versus hit-rate trade. (`inferred`)
 - `275` `clock2-dynamic-frspec-tail-ring` ↔ alternative to ↔ `299` `bpe-merge-rank-static-draft-vocabulary` [when: The tail ring pages unseen context tokens into a static base set; this entry is the static base set itself.] — Complementary realizations of the same restricted-vocabulary decision with different miss handling. (`inferred`)
 
 ### Validation & probes (`validates`)
@@ -174,6 +184,9 @@
 - `227` `teacher-forced-lossless-verification-for-speculative-decoding` → validates → `234` `two-tier-suffix-continuation-drafting` *(cross-group: [evaluation-quality-transfer-cost](evaluation-quality-transfer-cost.md))* [when: Reference uses identical sampling constraints] — Check target distribution after speculative proposal or state changes. (`inferred`)
 - `227` `teacher-forced-lossless-verification-for-speculative-decoding` → validates → `236` `adaptive-draft-vocabulary-hot-rows` *(cross-group: [evaluation-quality-transfer-cost](evaluation-quality-transfer-cost.md))* [when: Reference uses identical sampling constraints] — Check target distribution after speculative proposal or state changes. (`inferred`)
 - `227` `teacher-forced-lossless-verification-for-speculative-decoding` → validates → `237` `tree-verification-with-path-state-compaction` *(cross-group: [evaluation-quality-transfer-cost](evaluation-quality-transfer-cost.md))* [when: Reference uses identical sampling constraints] — Check target distribution after speculative proposal or state changes. (`inferred`)
+- `318` `synthetic-acceptance-mode-to-benchmark-speculation-without-a-drafter` → validates → `111` `dspark-markov-drafting-and-confidence-scheduled-verification` *(cross-group: [evaluation-quality-transfer-cost](evaluation-quality-transfer-cost.md))* — The scheduler's throughput curves can be probed with an injected schedule. (`inferred`)
+- `318` `synthetic-acceptance-mode-to-benchmark-speculation-without-a-drafter` → validates → `276` `cumulative-survival-verify-width-pruning` *(cross-group: [evaluation-quality-transfer-cost](evaluation-quality-transfer-cost.md))* — An injected acceptance distribution lets the verify-width policy be exercised at chosen acceptance lengths without a drafter. (`inferred`)
+- `318` `synthetic-acceptance-mode-to-benchmark-speculation-without-a-drafter` → validates → `287` `cost-model-speculation-controller-with-online-latency-learning` *(cross-group: [evaluation-quality-transfer-cost](evaluation-quality-transfer-cost.md))* — A controllable acceptance schedule exercises a cost-model controller's decisions independently of drafter quality. (`inferred`)
 
 ### Ordering (`precedes`)
 
@@ -190,3 +203,4 @@
 - `283` `draft-head-precision-by-verification-role` *(primary: [precision-lowbit](precision-lowbit.md))*
 - `289` `raw-key-ring-indexer-state-with-rollback-safe-verify-width` *(primary: [attention-position-longrange](attention-position-longrange.md))*
 - `297` `prefix-snapshot-restore-boundary-below-lcp-for-mtp-state` *(primary: [serving-state-topology](serving-state-topology.md))*
+- `318` `synthetic-acceptance-mode-to-benchmark-speculation-without-a-drafter` *(primary: [evaluation-quality-transfer-cost](evaluation-quality-transfer-cost.md))*

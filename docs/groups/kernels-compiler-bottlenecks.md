@@ -10,9 +10,9 @@
 
 **Planner gate:** Gated on measured_bottlenecks/profile_available, or priority in {latency, throughput} with context >= 32768 or total_parameters >= 20B.
 
-**Members:** 37 primary · 60 secondary · [Back to catalog map](../catalog-map.md)
+**Members:** 38 primary · 70 secondary · [Back to catalog map](../catalog-map.md)
 
-**Stage coverage:** `S3 feasibility-exploration` (13), `S4 baseline-design-freeze` (1), `S5 prototype-infrastructure` (36), `S6 small-controlled-studies` (18), `S7 pretraining-continued-training` (5), `S10 serving-validation` (32), `S11 final-comparison-release` (1)
+**Stage coverage:** `S3 feasibility-exploration` (13), `S4 baseline-design-freeze` (1), `S5 prototype-infrastructure` (37), `S6 small-controlled-studies` (18), `S7 pretraining-continued-training` (5), `S10 serving-validation` (33), `S11 final-comparison-release` (1)
 
 ## Primary Techniques
 
@@ -170,7 +170,7 @@
 - **Decision:** Choose a prefill selection algorithm, scratch cap and separate decode work partition.
 - **Costs/tradeoffs:** Maxima storage, extra passes, coordination and occasional full-row retries.
 - **Skip when:** Avoid pruning when most tiles survive or the scorer cannot cheaply emit maxima.
-- **Failure modes:** Discarding equal maxima loses ties. Arrival order can change which tied IDs survive.
+- **Failure modes:** Discarding equal maxima loses ties (single item expanded below); deriving the tile width from allocated capacity instead of populated length; widening the tile without raising the union cap, which truncates the union; a compact narrow tile plus id-list transfer at short context; assuming a bounded tile fixes quadratic selection compute.
 
 ### `245` `reuse-a-single-expert-sort-and-tile-map-across-moe-prefill-projections` — Reuse a Single Expert Sort and Tile Map Across MoE Prefill Projections (`S3,S5,S6,S10` · `medium`)
 - **Decision:** Choose whether to fuse mapped projection and reuse routing metadata within a prompt chunk.
@@ -188,7 +188,7 @@
 - **Decision:** Expert residency split and cold-path execution site per VRAM tier.
 - **Costs/tradeoffs:** Host RAM 23GiB-class buffers; profile collection; CPU pool + doorbell complexity; PCIe contention.
 - **Skip when:** Datacenter HBM-resident serving; quant types without CPU/GPU bit-exact kernels; workloads whose routing profile shifts faster than adaptation.
-- **Failure modes:** Stale profile thrash; doorbell/graph capture fragility; silent CPU/GPU numeric divergence (must Gate-A test); untested on small-RAM desktops.
+- **Failure modes:** Requires all experts host-resident, only super-tile-repacked quant types eligible, doorbell spin fragile, stale profile causes thrash, host RAM becomes the binding constraint (single item expanded below); running CPU cold-expert execution above the ~2-4 routed-row crossover; adding a CPU cache share without an A/B on both prose and code workloads; treating CPU-layer count as a RAM lever.
 
 ### `271` `cold-l2-evicted-cache-kernel-dispatch-tuning` — Cold-L2 Evicted-Cache Dispatch Tuning for Serving Kernels (`S3,S5,S6,S10` · `high`)
 - **Decision:** Which kernel variant, tile bucket, and DP4A/TC crossover to default per (shape, batch) bucket, and which candidates to prune.
@@ -206,7 +206,7 @@
 - **Decision:** Whether a kernel/graph configuration is capture-safe, and what its maximum preallocated shape must be.
 - **Costs/tradeoffs:** Preallocating worst-case scratch reduces free VRAM; audit must be repeated per new kernel.
 - **Skip when:** No CUDA graphs (eager-only serving); graphs captured per exact shape with no reallocating helpers reachable.
-- **Failure modes:** Hidden reallocating helper; aliasing target buffers across graphs without ownership; raising pool caps outside memory planning; reusing or updating a graph executable across profiles whose node topology differs; capturing a new mode or width during a live request instead of pre-warming; leaving graphs alive after a buffer reallocation.
+- **Failure modes:** Reallocating or invalidating a captured pointer after capture (single item expanded below); sizing the compute arena after the expert cache so the reserve cannot be satisfied; shrinking a pool without recapturing the graph; a host-store write batch sized from the initial micro-batch so a phase switch throws; assuming allocation order affects capacity only when it can change pool/slot counts and therefore outputs.
 
 ### `279` `hyperconnection-boundary-fusion-prefill-decode` — HyperConnection Layer-Boundary Fusion Across Decode and Prefill Regimes (`S5,S10` · `high`)
 - **Decision:** Whether HC mixing is a standalone kernel sequence or a fused boundary of neighboring projections, per token-regime.
@@ -238,6 +238,12 @@
 - **Skip when:** Eager execution (no captured graphs); single decoding mode with per-step values already passed as kernel arguments; engines that do not move bulk data over the copy engines.
 - **Failure modes:** Control values baked into kernel arguments (forces recapture); memcpyAsync for the control block on a contended copy engine; reusing an executable after a topology change; capturing during a request instead of pre-warming; stale graphs after buffers are reallocated.
 
+### `313` `decayed-lfu-expert-cache-victims-with-a-count-cap` — Decayed-LFU Victim Selection With a Capped Frequent-Count Accumulator (`S5,S10` · `medium`)
+- **Decision:** Which cached expert gets evicted on a miss - recency versus a decayed, capped frequency rank.
+- **Costs/tradeoffs:** Per-key counters with a decay pass, two extra parameters (decay, cap) to tune, and an offline replay harness to interpret the numbers.
+- **Skip when:** Working set fits the cache; single-pass prompts with no recurring phases (recency is enough); transfers are fully hidden so misses cost nothing exposed.
+- **Failure modes:** Uncapped accumulator making phase-stale experts sticky; evicting a current hit or updating only some weight planes of a filled expert; expecting policy changes to close a gap that is mostly oracle clairvoyance; putting CPU-computed cold experts on the critical path above the measured multiplicity crossover.
+
 ## Key Relationships
 
 ### Hard prerequisites (`requires`)
@@ -245,14 +251,25 @@
 - `10` `kv-outer-sparse-prefill-with-query-gathering` → requires → `11` `chunking-hot-kv-tiles-and-merging-sparse-attention-partials` [when: when a KV-outer tile is selected by very many queries] — KV-outer prefill needs chunking and partial merging to avoid tail latency on hot tiles. (`reported`)
 - `14` `speculative-online-softmax-with-a-correctness-fallback` → requires → `13` `raw-score-top-k-with-warp-local-heaps-or-packed-block-ids` [when: when visiting blocks in descending indexer score] — Speculative online softmax presumes TopK emits blocks in descending indexer-score order so the first visited block likely holds the true maximum. (`reported`)
 - `17` `overlapping-recurrent-attention-work-within-a-device` → requires → `16` `channel-wise-delta-recurrence-with-bounded-log-decay` *(cross-group: [attention-position-longrange](attention-position-longrange.md))* [when: when chunkwise KDA prefill/training kernels are built] — Overlapped token-parallel and head-parallel KDA kernels assume the chunkwise factorization with independent local work and serial state composition. (`inferred`)
+- `273` `freeze-cuda-graph-workspaces-before-capture` → requires → `232` `gpu-managed-moe-expert-slot-cache` *(cross-group: [serving-state-topology](serving-state-topology.md))* — A captured graph freezes the expert slot tables that the slot cache owns, so the ordering contract must be explicit. (`inferred`)
+- `314` `decode-phase-only-host-expert-pinning-with-eligibility-mask` → requires → `273` `freeze-cuda-graph-workspaces-before-capture` *(cross-group: [serving-state-topology](serving-state-topology.md))* — Enabling or releasing registrations invalidates and recaptures the decode graph. (`reported`)
 
 ### Alternatives (`alternative_to`)
 
+- `10` `kv-outer-sparse-prefill-with-query-gathering` ↔ alternative to ↔ `308` `layer-streamed-sparse-prefill-with-indexed-row-attention` *(cross-group: [serving-state-topology](serving-state-topology.md))* — KV-outer query gathering and layer-streamed indexed-row attention are two different ways to make the sparse prefill read the selected cells once. (`inferred`)
 - `11` `chunking-hot-kv-tiles-and-merging-sparse-attention-partials` ↔ alternative to ↔ `14` `speculative-online-softmax-with-a-correctness-fallback` [when: when choosing how partial or per-block softmax state is combined] — Chunk merging recombines per-slot LSEs across CTAs, whereas speculative online softmax accumulates within one ordered traversal and only rescales on violation. (`inferred`)
 - `13` `raw-score-top-k-with-warp-local-heaps-or-packed-block-ids` ↔ alternative to ↔ `244` `exact-tile-maximum-pruning-and-bounded-workspace-for-sparse-top-k` [when: Same ranking and tie contract] — Compare direct heaps with tile filtering on the same score rows. (`inferred`)
+- `13` `raw-score-top-k-with-warp-local-heaps-or-packed-block-ids` ↔ alternative to ↔ `310` `threshold-predicted-topk-with-exact-verification` *(cross-group: [attention-position-longrange](attention-position-longrange.md))* — Raw-score top-k picks an implementation for the candidate count; the threshold path compacts the candidate set first. (`inferred`)
 - `17` `overlapping-recurrent-attention-work-within-a-device` ↔ alternative to ↔ `18` `context-parallelism-with-composable-recurrent-state` *(cross-group: [distributed-training-recovery](distributed-training-recovery.md))* [when: when a long recurrence must span more parallelism than one head provides] — Intra-device segment composition parallelises within a GPU, whereas context parallelism composes affine summaries across devices. (`inferred`)
 - `53` `fused-tensor-parallel-projections-for-small-batch-decoding` ↔ alternative to ↔ `54` `token-centric-expert-decoding-for-small-batches` [when: Small per-expert/per-token work; different layers targeted.] — 53 fuses dense projection epilogues; 54 replaces grouped expert GEMM organization. Complementary layers in practice, alternative kernel-design levers for decode latency—not interchangeable. (`inferred`)
+- `94` `rollout-driven-expert-placement-and-replication` ↔ alternative to ↔ `313` `decayed-lfu-expert-cache-victims-with-a-count-cap` *(cross-group: [backbone-moe-stability](backbone-moe-stability.md))* — Rollout-driven placement decides which experts are resident; a decayed-LFU rank decides the same thing online per token. (`inferred`)
 - `195` `batch-invariant-attention-decode-and-gemm` ↔ alternative to ↔ `196` `fixed-order-reductions-for-deterministic-training` [when: A team must choose which bitwise guarantee a kernel provides.] — 195 makes bits independent of batch position/size within a run while 196 makes reruns identical; a kernel can have one without the other, so they address different reproducibility decisions. (`reported`)
+- `244` `exact-tile-maximum-pruning-and-bounded-workspace-for-sparse-top-k` ↔ alternative to ↔ `310` `threshold-predicted-topk-with-exact-verification` *(cross-group: [attention-position-longrange](attention-position-longrange.md))* — Tile-maximum pruning and threshold prediction are two different exact shortcuts for the same selection step. (`reported`)
+- `244` `exact-tile-maximum-pruning-and-bounded-workspace-for-sparse-top-k` ↔ alternative to ↔ `312` `adaptive-prefill-tile-width-with-a-bounded-union-cap` *(cross-group: [attention-position-longrange](attention-position-longrange.md))* — Tile-maximum pruning bounds which candidates survive; a bounded union cap bounds how many cells the attention tile evaluates. Either bounds the work, from different sides. (`inferred`)
+- `265` `profile-guided-hot-expert-residency-with-cpu-cold-coexecution` ↔ alternative to ↔ `313` `decayed-lfu-expert-cache-victims-with-a-count-cap` — Profile-guided static hot residency versus an online decayed-frequency victim rank. (`inferred`)
+- `265` `profile-guided-hot-expert-residency-with-cpu-cold-coexecution` ↔ alternative to ↔ `314` `decode-phase-only-host-expert-pinning-with-eligibility-mask` *(cross-group: [serving-state-topology](serving-state-topology.md))* — Register decode-phase host experts for fetch versus co-executing cold experts on the CPU. (`inferred`)
+- `265` `profile-guided-hot-expert-residency-with-cpu-cold-coexecution` ↔ alternative to ↔ `315` `learned-routing-oracle-for-expert-prefetch` *(cross-group: [serving-state-topology](serving-state-topology.md))* — A measured routing profile at load time versus an online learned predictor at decode time. (`inferred`)
+- `265` `profile-guided-hot-expert-residency-with-cpu-cold-coexecution` ↔ alternative to ↔ `320` `demand-paged-expert-pack-with-a-bounded-host-victim-cache` *(cross-group: [serving-state-topology](serving-state-topology.md))* — Demand-paged disk experts versus CPU co-execution of cold experts. (`inferred`)
 
 ### Ordering (`precedes`)
 
@@ -320,3 +337,13 @@
 - `295` `counter-based-rng-purpose-subkeys-for-speculative-verification` *(primary: [speculative-decoding](speculative-decoding.md))*
 - `296` `entropy-gated-relaxed-speculative-verification` *(primary: [speculative-decoding](speculative-decoding.md))*
 - `299` `bpe-merge-rank-static-draft-vocabulary` *(primary: [speculative-decoding](speculative-decoding.md))*
+- `306` `host-resident-kv-history-with-gpu-hot-slice` *(primary: [serving-state-topology](serving-state-topology.md))*
+- `307` `inverted-residency-gpu-kv-with-streamed-experts-during-prefill` *(primary: [serving-state-topology](serving-state-topology.md))*
+- `308` `layer-streamed-sparse-prefill-with-indexed-row-attention` *(primary: [serving-state-topology](serving-state-topology.md))*
+- `309` `prefill-phase-expert-cache-borrow-and-ubatch-scaling` *(primary: [serving-state-topology](serving-state-topology.md))*
+- `310` `threshold-predicted-topk-with-exact-verification` *(primary: [attention-position-longrange](attention-position-longrange.md))*
+- `311` `tensor-core-indexer-scoring-with-exact-fallback` *(primary: [attention-position-longrange](attention-position-longrange.md))*
+- `312` `adaptive-prefill-tile-width-with-a-bounded-union-cap` *(primary: [attention-position-longrange](attention-position-longrange.md))*
+- `314` `decode-phase-only-host-expert-pinning-with-eligibility-mask` *(primary: [serving-state-topology](serving-state-topology.md))*
+- `315` `learned-routing-oracle-for-expert-prefetch` *(primary: [serving-state-topology](serving-state-topology.md))*
+- `320` `demand-paged-expert-pack-with-a-bounded-host-victim-cache` *(primary: [serving-state-topology](serving-state-topology.md))*

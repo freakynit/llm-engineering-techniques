@@ -29,6 +29,13 @@ a { color: inherit; text-underline-offset: 3px; }
 .wrap { max-width: 1504px; padding-inline: clamp(22px, 4.1vw, 62px); margin-inline: auto; }
 .mast { border-bottom: 1px solid var(--line); }
 .mast-inner { height: 60px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.mast-left { display: flex; align-items: center; gap: 20px; }
+.top-nav { display: flex; align-items: center; gap: 4px; background: #efefef; padding: 3px; border-radius: 7px; border: 1px solid var(--line); }
+.top-nav a { padding: 5px 11px; border-radius: 5px; font-size: 12.5px; font-weight: 560; text-decoration: none; color: #505050; }
+.top-nav a:hover { color: var(--ink); }
+.top-nav a[aria-current="page"] { background: var(--white); color: var(--ink); box-shadow: 0 1px 2px #0001; }
+.detail-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+.detail-actions a.quiet { text-decoration: none; }
 .wordmark { display: flex; align-items: center; gap: 11px; font-size: 14px; font-weight: 680; letter-spacing: -.015em; }
 .mark { position: relative; width: 22px; height: 22px; border: 1px solid #343434; border-radius: 4px; }
 .mark::before, .mark::after { content: ""; position: absolute; left: 5px; width: 10px; border-top: 1px solid #343434; transform: skewY(-20deg); }
@@ -175,7 +182,13 @@ dialog::backdrop { background: #0006; }
 <body>
 <header class="mast">
   <div class="wrap mast-inner">
-    <div class="wordmark"><span class="mark" aria-hidden="true"></span> LLM Development Reference</div>
+    <div class="mast-left">
+      <div class="wordmark"><span class="mark" aria-hidden="true"></span> LLM Development Reference</div>
+      <nav class="top-nav" aria-label="Primary views">
+        <a href="/" aria-current="page">Search &amp; Reader</a>
+        <a href="/explore">Knowledge Base</a>
+      </nav>
+    </div>
     <div id="catalog-count"></div>
   </div>
 </header>
@@ -579,7 +592,11 @@ function drawDetail(data) {
     }
   });
   if (!navigator.clipboard) copy.hidden = true;
-  bar.append(tags, copy);
+  const actions = el("div", "detail-actions");
+  const exploreLink = el("a", "quiet", "View in Graph ↗");
+  exploreLink.href = "/explore?" + new URLSearchParams({ view: "graph", technique: data.slug });
+  actions.append(exploreLink, copy);
+  bar.append(tags, actions);
 
   const categoryTags = el("div", "category-tags");
   categoryTags.setAttribute("aria-label", "Filter by category");
