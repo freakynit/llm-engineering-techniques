@@ -236,7 +236,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+            "default-src 'none'; script-src 'self' 'unsafe-inline' https://a.jerrysniffs.online/script.js; style-src 'unsafe-inline'; connect-src 'self' https://a.jerrysniffs.online/api/send; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
         )
         self.end_headers()
 
