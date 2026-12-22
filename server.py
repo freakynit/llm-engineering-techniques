@@ -115,6 +115,8 @@ class Handler(BaseHTTPRequestHandler):
                 elif request.path == "/api/graph":
                     self.send_json(catalog_api.get_graph(db))
                 elif request.path == "/api/techniques":
+                    if param("mode").strip().lower() == "semantic" and len(param("q")) > 512:
+                        raise RequestError(HTTPStatus.BAD_REQUEST, "Semantic queries are limited to 512 characters.")
                     self.send_json(
                         catalog_api.search_techniques(
                             db,
@@ -248,6 +250,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--host", default="127.0.0.1", help="Bind address (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8000, help="Local HTTP port (default: 8000)")
     args = parser.parse_args()
     if not has_embedding_dependencies():
@@ -255,11 +258,11 @@ def main():
     if not DATABASE.is_file():
         parser.exit(1, f"Database not found: {DATABASE}\n")
     try:
-        server = TechniquesServer(("127.0.0.1", args.port))
+        server = TechniquesServer((args.host, args.port))
     except (OSError, OverflowError) as error:
         parser.exit(1, f"Could not start the server: {error}\n")
     with server:
-        print(f"Techniques browser at http://127.0.0.1:{server.server_port}", flush=True)
+        print(f"Techniques browser at http://{args.host}:{server.server_port}", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
