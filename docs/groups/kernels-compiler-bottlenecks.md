@@ -10,9 +10,9 @@
 
 **Planner gate:** Gated on measured_bottlenecks/profile_available, or priority in {latency, throughput} with context >= 32768 or total_parameters >= 20B.
 
-**Members:** 38 primary · 70 secondary · [Back to catalog map](../catalog-map.md)
+**Members:** 39 primary · 70 secondary · [Back to catalog map](../catalog-map.md)
 
-**Stage coverage:** `S3 feasibility-exploration` (13), `S4 baseline-design-freeze` (1), `S5 prototype-infrastructure` (37), `S6 small-controlled-studies` (18), `S7 pretraining-continued-training` (5), `S10 serving-validation` (33), `S11 final-comparison-release` (1)
+**Stage coverage:** `S3 feasibility-exploration` (14), `S4 baseline-design-freeze` (1), `S5 prototype-infrastructure` (38), `S6 small-controlled-studies` (19), `S7 pretraining-continued-training` (5), `S10 serving-validation` (34), `S11 final-comparison-release` (1)
 
 ## Primary Techniques
 
@@ -244,6 +244,12 @@
 - **Skip when:** Working set fits the cache; single-pass prompts with no recurring phases (recency is enough); transfers are fully hidden so misses cost nothing exposed.
 - **Failure modes:** Uncapped accumulator making phase-stale experts sticky; evicting a current hit or updating only some weight planes of a filled expert; expecting policy changes to close a gap that is mostly oracle clairvoyance; putting CPU-computed cold experts on the critical path above the measured multiplicity crossover.
 
+### `328` `dirty-slot-rescans-for-tiled-mes-kv-prefill` — Rescan changed slots after tiled KV similarity precomputation (`S3,S5,S6,S10` · `medium`)
+- **Decision:** Decide whether to batch scoring while retaining ordered writes.
+- **Costs/tradeoffs:** Rescan work rises with slot churn.
+- **Skip when:** Skip for tiny banks, isolated decode or mandatory exhaustive rankings without fallback.
+- **Failure modes:** Stale winners, duplicate dirty entries and BF16 near ties change later evictions.
+
 ## Key Relationships
 
 ### Hard prerequisites (`requires`)
@@ -270,6 +276,10 @@
 - `265` `profile-guided-hot-expert-residency-with-cpu-cold-coexecution` ↔ alternative to ↔ `314` `decode-phase-only-host-expert-pinning-with-eligibility-mask` *(cross-group: [serving-state-topology](serving-state-topology.md))* — Register decode-phase host experts for fetch versus co-executing cold experts on the CPU. (`inferred`)
 - `265` `profile-guided-hot-expert-residency-with-cpu-cold-coexecution` ↔ alternative to ↔ `315` `learned-routing-oracle-for-expert-prefetch` *(cross-group: [serving-state-topology](serving-state-topology.md))* — A measured routing profile at load time versus an online learned predictor at decode time. (`inferred`)
 - `265` `profile-guided-hot-expert-residency-with-cpu-cold-coexecution` ↔ alternative to ↔ `320` `demand-paged-expert-pack-with-a-bounded-host-victim-cache` *(cross-group: [serving-state-topology](serving-state-topology.md))* — Demand-paged disk experts versus CPU co-execution of cold experts. (`inferred`)
+
+### Validation & probes (`validates`)
+
+- `317` `execution-configuration-dependent-numerics-disclosure` → validates → `328` `dirty-slot-rescans-for-tiled-mes-kv-prefill` *(cross-group: [evaluation-quality-transfer-cost](evaluation-quality-transfer-cost.md))* [when: When evaluating bounded global attention] — Trace how precision and tile shape affect threshold decisions. (`inferred`)
 
 ### Ordering (`precedes`)
 

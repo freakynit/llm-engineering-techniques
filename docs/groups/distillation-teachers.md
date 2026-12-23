@@ -10,9 +10,9 @@
 
 **Planner gate:** Gated on available_teachers being provided; skipped for serving_only.
 
-**Members:** 12 primary · 5 secondary · [Back to catalog map](../catalog-map.md)
+**Members:** 13 primary · 5 secondary · [Back to catalog map](../catalog-map.md)
 
-**Stage coverage:** `S2 baseline-evaluation-setup` (1), `S5 prototype-infrastructure` (2), `S6 small-controlled-studies` (9), `S9 post-training` (13), `S10 serving-validation` (1), `S11 final-comparison-release` (2)
+**Stage coverage:** `S2 baseline-evaluation-setup` (1), `S3 feasibility-exploration` (1), `S5 prototype-infrastructure` (3), `S6 small-controlled-studies` (10), `S8 context-modality-adaptation` (1), `S9 post-training` (13), `S10 serving-validation` (1), `S11 final-comparison-release` (2)
 
 ## Primary Techniques
 
@@ -87,6 +87,12 @@
 - **Costs/tradeoffs:** Requires module-specific hyperparameter/KL tuning and expensive multi-seed agentic evaluation; training at xhigh alone can degrade low-effort tiers.
 - **Skip when:** Dense non-hybrid models where uniform LoRA/full-param KL already preserves agentic accuracy; single-turn non-agentic workloads; training pipelines unable to configure per-module KL/parameter freezes.
 - **Failure modes:** Over-compressing untested reasoning_effort tiers (GPQA-Diamond low drops 2.02pp on Swift-Qwen4); missing linear-attention projection targets in standard LoRA configs that only hit q/k/v/o; undocumented mismatch between conceptual module recipe and actual changed tensors in released weights.
+
+### `327` `cascade-distillation-for-multistream-residual-drift` — Correct accumulated residual drift with layerwise cascade distillation (`S3,S5,S6,S8` · `medium`)
+- **Decision:** Choose local recovery targets instead of retaining the entire backward graph.
+- **Costs/tradeoffs:** Additional teacher passes and trace storage.
+- **Skip when:** Skip for inaccessible stream states or calibration shorter than bank activation.
+- **Failure modes:** Empty banks produce zero gradients. Teacher forcing hidden states masks drift.
 
 ## Key Relationships
 

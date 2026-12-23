@@ -10,9 +10,9 @@
 
 **Planner gate:** Gated on speculative_decoding=true or (priority='latency' and max_generation_tokens >= 512).
 
-**Members:** 22 primary · 7 secondary · [Back to catalog map](../catalog-map.md)
+**Members:** 23 primary · 7 secondary · [Back to catalog map](../catalog-map.md)
 
-**Stage coverage:** `S2 baseline-evaluation-setup` (1), `S3 feasibility-exploration` (9), `S5 prototype-infrastructure` (14), `S6 small-controlled-studies` (11), `S7 pretraining-continued-training` (1), `S9 post-training` (5), `S10 serving-validation` (22), `S11 final-comparison-release` (1)
+**Stage coverage:** `S2 baseline-evaluation-setup` (1), `S3 feasibility-exploration` (9), `S5 prototype-infrastructure` (15), `S6 small-controlled-studies` (12), `S7 pretraining-continued-training` (1), `S9 post-training` (5), `S10 serving-validation` (23), `S11 final-comparison-release` (1)
 
 ## Primary Techniques
 
@@ -148,6 +148,12 @@
 - **Skip when:** Novel-prose workloads (few proposals); an existing drafter already covers the repetition; a speculative configuration already active (mutually exclusive); a sparse selection mode that rejected drafts would invalidate; a deployment that cannot restart to change the setting.
 - **Failure modes:** Choosing a small match length; a maximum draft length beyond the verifier block size, so the draft is silently clamped; expecting gains on novel prose; combining it with a sparse selection path that rejected drafts would break; assuming a structured-output win transfers to open-ended tasks; treating an unvalidated long-context path as validated.
 
+### `329` `stage-speculative-kv-before-bank-eviction` — Stage speculative KV before committing episodic bank evictions (`S5,S6,S10` · `medium`)
+- **Decision:** Choose the speculative commit boundary for destructive caches.
+- **Costs/tradeoffs:** Staging space and a serialized commit pass.
+- **Skip when:** Skip for append-only state that rewinds safely.
+- **Failure modes:** Rejected hits leak into utility or a chunk drains at a different logical position.
+
 ## Key Relationships
 
 ### Hard prerequisites (`requires`)
@@ -184,6 +190,7 @@
 - `227` `teacher-forced-lossless-verification-for-speculative-decoding` → validates → `234` `two-tier-suffix-continuation-drafting` *(cross-group: [evaluation-quality-transfer-cost](evaluation-quality-transfer-cost.md))* [when: Reference uses identical sampling constraints] — Check target distribution after speculative proposal or state changes. (`inferred`)
 - `227` `teacher-forced-lossless-verification-for-speculative-decoding` → validates → `236` `adaptive-draft-vocabulary-hot-rows` *(cross-group: [evaluation-quality-transfer-cost](evaluation-quality-transfer-cost.md))* [when: Reference uses identical sampling constraints] — Check target distribution after speculative proposal or state changes. (`inferred`)
 - `227` `teacher-forced-lossless-verification-for-speculative-decoding` → validates → `237` `tree-verification-with-path-state-compaction` *(cross-group: [evaluation-quality-transfer-cost](evaluation-quality-transfer-cost.md))* [when: Reference uses identical sampling constraints] — Check target distribution after speculative proposal or state changes. (`inferred`)
+- `227` `teacher-forced-lossless-verification-for-speculative-decoding` → validates → `329` `stage-speculative-kv-before-bank-eviction` *(cross-group: [evaluation-quality-transfer-cost](evaluation-quality-transfer-cost.md))* [when: When evaluating speculative bank updates] — Force partial rejection and compare continuation distributions with serial execution. (`inferred`)
 - `318` `synthetic-acceptance-mode-to-benchmark-speculation-without-a-drafter` → validates → `111` `dspark-markov-drafting-and-confidence-scheduled-verification` *(cross-group: [evaluation-quality-transfer-cost](evaluation-quality-transfer-cost.md))* — The scheduler's throughput curves can be probed with an injected schedule. (`inferred`)
 - `318` `synthetic-acceptance-mode-to-benchmark-speculation-without-a-drafter` → validates → `276` `cumulative-survival-verify-width-pruning` *(cross-group: [evaluation-quality-transfer-cost](evaluation-quality-transfer-cost.md))* — An injected acceptance distribution lets the verify-width policy be exercised at chosen acceptance lengths without a drafter. (`inferred`)
 - `318` `synthetic-acceptance-mode-to-benchmark-speculation-without-a-drafter` → validates → `287` `cost-model-speculation-controller-with-online-latency-learning` *(cross-group: [evaluation-quality-transfer-cost](evaluation-quality-transfer-cost.md))* — A controllable acceptance schedule exercises a cost-model controller's decisions independently of drafter quality. (`inferred`)

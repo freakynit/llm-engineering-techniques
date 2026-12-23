@@ -10,9 +10,9 @@
 
 **Planner gate:** Gated on non-bf16/fp16/fp32 target_precision or quantization_allowed=true (otherwise conditional branch).
 
-**Members:** 29 primary · 20 secondary · [Back to catalog map](../catalog-map.md)
+**Members:** 30 primary · 20 secondary · [Back to catalog map](../catalog-map.md)
 
-**Stage coverage:** `S3 feasibility-exploration` (13), `S4 baseline-design-freeze` (1), `S5 prototype-infrastructure` (14), `S6 small-controlled-studies` (21), `S7 pretraining-continued-training` (3), `S8 context-modality-adaptation` (1), `S9 post-training` (5), `S10 serving-validation` (29), `S11 final-comparison-release` (4)
+**Stage coverage:** `S3 feasibility-exploration` (14), `S4 baseline-design-freeze` (1), `S5 prototype-infrastructure` (15), `S6 small-controlled-studies` (22), `S7 pretraining-continued-training` (3), `S8 context-modality-adaptation` (2), `S9 post-training` (5), `S10 serving-validation` (30), `S11 final-comparison-release` (4)
 
 ## Primary Techniques
 
@@ -189,6 +189,12 @@
 - **Costs/tradeoffs:** Assumes base allocation remains near-optimal under derivative activations; requires strict byte-level tooling and dual-domain KLD verification to catch silent drift.
 - **Skip when:** Full-parameter fine-tune that alters nearly all tensors and layer sensitivities; model has no decoupled lookup-only embedding shard; base model has no verified mixed-precision quant artifact to inherit.
 - **Failure modes:** Hidden activation distribution shift degrades unchanged quantized experts despite byte equality; GUI launchers mis-list standalone n-gram GGUFs unless given a non-.gguf extension (.gguf_file); in-place patching corrupts shared HF cache symlinks if not copied out first; sub-2.5-bit quants can enter repetition loops without min_p/presence_penalty adjustments.
+
+### `326` `unrotated-sidecars-outside-hadamard-quantization` — Keep low-rank sidecars outside Hadamard weight rotations (`S3,S5,S6,S8,S10` · `medium`)
+- **Decision:** Choose the export basis and runtime interface.
+- **Costs/tradeoffs:** Extra activation access and separate low-rank multiplies.
+- **Skip when:** Skip when activations are inaccessible in the native basis.
+- **Failure modes:** Double rotation, a missing forward method or quantizer-specific fitting invalidates transfer.
 
 ## Key Relationships
 

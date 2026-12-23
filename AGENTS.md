@@ -4,7 +4,7 @@ This repository is a local, deterministic planning system and searchable catalog
 
 ## Workspace map
 
-- `techniques.sqlite3` — Single source of truth: 323 techniques with full detail, 768-d L2-normalized embeddings, citations across local reports/dossiers/web sources, 10 categories, 15 decision groups, 11 lifecycle stages, per-technique planning guidance, relationship edges, and 3 explicit external requirements.
+- `techniques.sqlite3` — Single source of truth: 329 techniques with full detail, 768-d L2-normalized embeddings, citations across local reports/dossiers/web sources, 10 categories, 15 decision groups, 11 lifecycle stages, per-technique planning guidance, relationship edges, and 3 explicit external requirements.
 - `docs/catalog-map.md` & `docs/catalog-map.json` — Generated one-line-per-technique map grouped by decision group (`id`, `slug`, stages, confidence, title) plus `external_requirements`. Cheap to scan in one read before fetching detail.
 - `docs/groups/<slug>.md` — 15 generated decision-group briefs (decision answered, planner gate, member tradeoffs/skip reasons/failure modes, key relationships, and secondary members).
 - `catalog_api.py` — Shared read-only query, planning, and doc-rendering layer backing all interfaces.

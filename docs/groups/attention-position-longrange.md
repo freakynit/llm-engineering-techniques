@@ -10,9 +10,9 @@
 
 **Planner gate:** Active for from_scratch/continued_pretraining (skipped for frozen checkpoint_adaptation); sparse/long-context entries gate on context_length_tokens >= 16384 when specified.
 
-**Members:** 33 primary · 41 secondary · [Back to catalog map](../catalog-map.md)
+**Members:** 34 primary · 44 secondary · [Back to catalog map](../catalog-map.md)
 
-**Stage coverage:** `S1 define-workload` (1), `S2 baseline-evaluation-setup` (1), `S3 feasibility-exploration` (10), `S4 baseline-design-freeze` (15), `S5 prototype-infrastructure` (14), `S6 small-controlled-studies` (11), `S7 pretraining-continued-training` (17), `S8 context-modality-adaptation` (9), `S9 post-training` (2), `S10 serving-validation` (18), `S11 final-comparison-release` (1)
+**Stage coverage:** `S1 define-workload` (1), `S2 baseline-evaluation-setup` (1), `S3 feasibility-exploration` (11), `S4 baseline-design-freeze` (15), `S5 prototype-infrastructure` (15), `S6 small-controlled-studies` (12), `S7 pretraining-continued-training` (17), `S8 context-modality-adaptation` (10), `S9 post-training` (2), `S10 serving-validation` (19), `S11 final-comparison-release` (1)
 
 ## Primary Techniques
 
@@ -152,7 +152,7 @@
 - **Decision:** Whether to pay uncompressed recent-KV state in every compressed layer, and which prefix-reuse policy to use for window state.
 - **Costs/tradeoffs:** Uncompressed window KV in every compressed layer; Heterogeneous cache management and prefix-reuse trade-offs
 - **Skip when:** Compressor allows intra-block attention without a window branch; Uncompressed window state dominates the cache budget; Short contexts make compressed-global hiding of recent tokens moot
-- **Failure modes:** Assuming one shared softmax denominator when the report never states it; Coupling window width to compression factor during sweeps; Ignoring sample-boundary masking and discarded compression tails
+- **Failure modes:** Assuming one shared softmax denominator when the report never states it; Coupling window width to compression factor during sweeps; Ignoring sample-boundary masking and discarded compression tails A boundary overlap double-counts probability mass even if both branch outputs look plausible.
 
 ### `186` `learned-denominator-only-attention-sinks` — Learned Denominator-Only Attention Sinks (`S4,S6,S7` · `low`)
 - **Decision:** Whether heads should learn a non-token sink logit to suppress their whole attention contribution when no entry is relevant.
@@ -214,6 +214,12 @@
 - **Skip when:** A single global-attention visit (nothing to allocate across); no validated retrieval test per visit; a sparse selector whose composition constraints exclude the intended setting.
 - **Failure modes:** Validating in aggregate and shipping a slot that retrieves nothing; switching a visit, basis, rank or format and reusing an existing session checkpoint; treating a projected memory ledger as a measured footprint; quoting a compression ratio whose retrieval was unresolved; combining latent KV with a sparse selector or a drafter the engine rejects; assuming a position limit implies validation at that length.
 
+### `324` `disjoint-mes-kv-retrofit` — Bound global KV in hybrid checkpoints with a disjoint MES-KV bank (`S3,S5,S6,S8,S10` · `medium`)
+- **Decision:** Choose which checkpoint layers to convert and budget slots per stream.
+- **Costs/tradeoffs:** Dense slot reads and adapter validation add work.
+- **Skip when:** Skip for immutable attention or exact archival retrieval.
+- **Failure modes:** Kernel bias can rotate keys before training. BOS mass or entire records can disappear.
+
 ## Key Relationships
 
 ### Hard prerequisites (`requires`)
@@ -227,6 +233,7 @@
 - `181` `overlapping-kv-compression-with-lightning-indexing` → requires → `185` `joint-local-window-and-compressed-global-attention` [when: CSA queries cannot attend inside their unfinished compression group.] — 181's strict causality needs 185's window branch to expose recent tokens, which the report pairs with every CSA layer. (`reported`)
 - `182` `dense-attention-over-heavily-compressed-kv` → requires → `185` `joint-local-window-and-compressed-global-attention` [when: HCA queries cannot attend inside their unfinished compression group.] — 182's strict causality needs 185's window branch to expose recent tokens, which the report pairs with every HCA layer. (`reported`)
 - `311` `tensor-core-indexer-scoring-with-exact-fallback` → requires → `227` `teacher-forced-lossless-verification-for-speculative-decoding` *(cross-group: [evaluation-quality-transfer-cost](evaluation-quality-transfer-cost.md))* — The tensor-core path is approximate (82-88% exact rows vs an FP32 reference), so it needs a reference scorer and a declared tolerance to be evaluated at all. (`reported`)
+- `324` `disjoint-mes-kv-retrofit` → requires → `185` `joint-local-window-and-compressed-global-attention` [when: When evaluating bounded global attention] — The disjoint retrofit combines exact recent and compressed older attention under joint normalization. (`reported`)
 
 ### Alternatives (`alternative_to`)
 
@@ -236,6 +243,7 @@
 - `13` `raw-score-top-k-with-warp-local-heaps-or-packed-block-ids` ↔ alternative to ↔ `310` `threshold-predicted-topk-with-exact-verification` *(cross-group: [kernels-compiler-bottlenecks](kernels-compiler-bottlenecks.md))* — Raw-score top-k picks an implementation for the candidate count; the threshold path compacts the candidate set first. (`inferred`)
 - `107` `nonoverlapping-main-kv-compression-with-derived-index-keys` ↔ alternative to ↔ `322` `per-visit-latent-kv-rank-and-format-assignment-with-slot-level-validation` — Deriving index keys from compressed main KV versus compressing with a per-visit latent rank and format. (`inferred`)
 - `181` `overlapping-kv-compression-with-lightning-indexing` ↔ alternative to ↔ `322` `per-visit-latent-kv-rank-and-format-assignment-with-slot-level-validation` — Overlapping compressed KV with an indexer versus a per-visit latent basis with sparse selection. (`inferred`)
+- `182` `dense-attention-over-heavily-compressed-kv` ↔ alternative to ↔ `324` `disjoint-mes-kv-retrofit` [when: When evaluating bounded global attention] — Dense compressed blocks grow with history while a fixed slot bank trades information for a hard bound. (`inferred`)
 - `188` `mixed-bf16-rotary-and-fp8-content-kv-cache` ↔ alternative to ↔ `274` `inplace-packed-fp4-pool-sparse-attention` *(cross-group: [precision-lowbit](precision-lowbit.md))* — mixed BF16-rotary/FP8-content storage vs packed-FP4 storage-only pool (`inferred`)
 - `244` `exact-tile-maximum-pruning-and-bounded-workspace-for-sparse-top-k` ↔ alternative to ↔ `310` `threshold-predicted-topk-with-exact-verification` *(cross-group: [kernels-compiler-bottlenecks](kernels-compiler-bottlenecks.md))* — Tile-maximum pruning and threshold prediction are two different exact shortcuts for the same selection step. (`reported`)
 - `244` `exact-tile-maximum-pruning-and-bounded-workspace-for-sparse-top-k` ↔ alternative to ↔ `312` `adaptive-prefill-tile-width-with-a-bounded-union-cap` *(cross-group: [kernels-compiler-bottlenecks](kernels-compiler-bottlenecks.md))* — Tile-maximum pruning bounds which candidates survive; a bounded union cap bounds how many cells the attention tile evaluates. Either bounds the work, from different sides. (`inferred`)
@@ -249,6 +257,8 @@
 - `100` `evaluating-sparse-routing-against-dense-attention` → validates → `108` `hierarchical-sparse-indexing-with-cross-layer-candidates` *(cross-group: [evaluation-quality-transfer-cost](evaluation-quality-transfer-cost.md))* [when: Pool-restricted selections compared per layer against unrestricted/main-branch top-k.] — 100's block/score recall protocol against matched dense attention is how 108's shared candidate pool should be validated: pool misses and per-layer selection quality must be measured, not assumed. (`inferred`)
 - `104` `validating-agent-designed-kernels-and-ml-systems` → validates → `9` `roofline-guided-sparse-attention-design` *(cross-group: [evaluation-quality-transfer-cost](evaluation-quality-transfer-cost.md))* [when: Measured machine roof and shapes/dtypes are stated.] — 104's measured-roof comparisons are the validation discipline 9's roofline-guided design requires. (`inferred`)
 - `216` `long-context-evaluation-with-retrieval-sweeps-and-corpus-qa` → validates → `39` `stagewise-context-extension-with-rope-or-implicit-positions` *(cross-group: [evaluation-quality-transfer-cost](evaluation-quality-transfer-cost.md))* [when: A context-extension curriculum claims capability at lengths far beyond routine tests.] — 216 is the length-sweep plus corpus-QA test that checks whether staged extension of 39 actually retains retrieval at full advertised context. (`inferred`)
+- `216` `long-context-evaluation-with-retrieval-sweeps-and-corpus-qa` → validates → `324` `disjoint-mes-kv-retrofit` *(cross-group: [evaluation-quality-transfer-cost](evaluation-quality-transfer-cost.md))* [when: When evaluating bounded global attention] — Sweep retrieval beyond saturation to test the usable history. (`inferred`)
+- `317` `execution-configuration-dependent-numerics-disclosure` → validates → `324` `disjoint-mes-kv-retrofit` *(cross-group: [evaluation-quality-transfer-cost](evaluation-quality-transfer-cost.md))* [when: When evaluating bounded global attention] — Compare the empty-bank path to native prefill before enabling compression. (`inferred`)
 
 ### Ordering (`precedes`)
 
@@ -301,3 +311,6 @@
 - `297` `prefix-snapshot-restore-boundary-below-lcp-for-mtp-state` *(primary: [serving-state-topology](serving-state-topology.md))*
 - `308` `layer-streamed-sparse-prefill-with-indexed-row-attention` *(primary: [serving-state-topology](serving-state-topology.md))*
 - `316` `recurrent-state-snapshot-ring-for-divergent-multi-turn-turns` *(primary: [serving-state-topology](serving-state-topology.md))*
+- `325` `landmark-salience-with-token-span-protection` *(primary: [serving-state-topology](serving-state-topology.md))*
+- `326` `unrotated-sidecars-outside-hadamard-quantization` *(primary: [precision-lowbit](precision-lowbit.md))*
+- `327` `cascade-distillation-for-multistream-residual-drift` *(primary: [distillation-teachers](distillation-teachers.md))*

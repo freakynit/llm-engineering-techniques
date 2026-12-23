@@ -10,9 +10,9 @@
 
 **Planner gate:** Active across workflows when serving/deployment is in scope.
 
-**Members:** 44 primary · 70 secondary · [Back to catalog map](../catalog-map.md)
+**Members:** 45 primary · 73 secondary · [Back to catalog map](../catalog-map.md)
 
-**Stage coverage:** `S1 define-workload` (2), `S3 feasibility-exploration` (20), `S4 baseline-design-freeze` (2), `S5 prototype-infrastructure` (34), `S6 small-controlled-studies` (7), `S9 post-training` (3), `S10 serving-validation` (44), `S11 final-comparison-release` (4)
+**Stage coverage:** `S1 define-workload` (2), `S3 feasibility-exploration` (21), `S4 baseline-design-freeze` (2), `S5 prototype-infrastructure` (35), `S6 small-controlled-studies` (8), `S9 post-training` (3), `S10 serving-validation` (45), `S11 final-comparison-release` (4)
 
 ## Primary Techniques
 
@@ -280,6 +280,12 @@
 - **Skip when:** The expert set fits host RAM; no fast local storage; multiple concurrent contexts needing independent paged state; a cold-start latency target that a warmup cannot pay for.
 - **Failure modes:** Assuming a direct-I/O flag bypasses the page cache when it may not; substituting zero weights on a read failure; reporting a warm repeated-workload number as a cold-start result; claiming full verification after a sampled check; running a second paged context without respecting the ownership guard; keeping an experiment that gave no repeatable gain.
 
+### `325` `landmark-salience-with-token-span-protection` — Protect split identifiers during landmark KV eviction (`S3,S5,S6,S10` · `medium`)
+- **Decision:** Select bank admission and span policy independently of capacity.
+- **Costs/tradeoffs:** Extra statistics and fewer slots for unrelated facts.
+- **Skip when:** Skip when full history fits or old records must expire promptly.
+- **Failure modes:** Stale landmarks crowd out new ones. Drain boundaries truncate protection.
+
 ## Key Relationships
 
 ### Hard prerequisites (`requires`)
@@ -319,6 +325,7 @@
 
 ### Validation & probes (`validates`)
 
+- `216` `long-context-evaluation-with-retrieval-sweeps-and-corpus-qa` → validates → `325` `landmark-salience-with-token-span-protection` *(cross-group: [evaluation-quality-transfer-cost](evaluation-quality-transfer-cost.md))* [when: When evaluating bounded global attention] — Split-digit and multi-record sweeps expose partial retention. (`inferred`)
 - `227` `teacher-forced-lossless-verification-for-speculative-decoding` → validates → `235` `grammar-transition-aware-speculative-verification` *(cross-group: [evaluation-quality-transfer-cost](evaluation-quality-transfer-cost.md))* [when: Reference uses identical sampling constraints] — Check target distribution after speculative proposal or state changes. (`inferred`)
 - `240` `paired-cold-prefill-and-followup-streaming-benchmark` → validates → `56` `state-aware-prefix-caching-for-hybrid-recurrent-and-global-attention` *(cross-group: [evaluation-quality-transfer-cost](evaluation-quality-transfer-cost.md))* [when: Identical serialized follow-up] — Separate restore latency from cold prompt work. (`inferred`)
 
@@ -399,3 +406,6 @@
 - `313` `decayed-lfu-expert-cache-victims-with-a-count-cap` *(primary: [kernels-compiler-bottlenecks](kernels-compiler-bottlenecks.md))*
 - `317` `execution-configuration-dependent-numerics-disclosure` *(primary: [evaluation-quality-transfer-cost](evaluation-quality-transfer-cost.md))*
 - `322` `per-visit-latent-kv-rank-and-format-assignment-with-slot-level-validation` *(primary: [attention-position-longrange](attention-position-longrange.md))*
+- `324` `disjoint-mes-kv-retrofit` *(primary: [attention-position-longrange](attention-position-longrange.md))*
+- `328` `dirty-slot-rescans-for-tiled-mes-kv-prefill` *(primary: [kernels-compiler-bottlenecks](kernels-compiler-bottlenecks.md))*
+- `329` `stage-speculative-kv-before-bank-eviction` *(primary: [speculative-decoding](speculative-decoding.md))*

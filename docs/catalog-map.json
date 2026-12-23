@@ -1,7 +1,7 @@
 {
   "mapping_version": 1,
-  "total_techniques": 323,
-  "relationships_count": 562,
+  "total_techniques": 329,
+  "relationships_count": 578,
   "stages": [
     {
       "slug": "define-workload",
@@ -1569,8 +1569,8 @@
       "name": "How will the model represent positions, attend and retain long-range information?",
       "description": "Attention variants, sparsity/indexing, positional encoding, recurrence and long-context mechanisms.",
       "planner_gate": "Active for from_scratch/continued_pretraining (skipped for frozen checkpoint_adaptation); sparse/long-context entries gate on context_length_tokens >= 16384 when specified.",
-      "primary_count": 33,
-      "secondary_count": 41,
+      "primary_count": 34,
+      "secondary_count": 44,
       "brief_path": "groups/attention-position-longrange.md",
       "techniques": [
         {
@@ -2764,6 +2764,54 @@
             "S10"
           ],
           "confidence": "medium"
+        },
+        {
+          "id": 324,
+          "slug": "disjoint-mes-kv-retrofit",
+          "title": "Bound global KV in hybrid checkpoints with a disjoint MES-KV bank",
+          "primary_group": "attention-position-longrange",
+          "secondary_groups": [
+            "serving-state-topology"
+          ],
+          "categories": [
+            "kv-cache-long-context",
+            "attention-sequence"
+          ],
+          "stages": [
+            {
+              "code": "S3",
+              "stage": "feasibility-exploration",
+              "role": "decide"
+            },
+            {
+              "code": "S5",
+              "stage": "prototype-infrastructure",
+              "role": "implement"
+            },
+            {
+              "code": "S6",
+              "stage": "small-controlled-studies",
+              "role": "validate"
+            },
+            {
+              "code": "S8",
+              "stage": "context-modality-adaptation",
+              "role": "implement"
+            },
+            {
+              "code": "S10",
+              "stage": "serving-validation",
+              "role": "validate"
+            }
+          ],
+          "stage_codes": [
+            "S3",
+            "S5",
+            "S6",
+            "S8",
+            "S10"
+          ],
+          "confidence": "medium"
         }
       ]
     },
@@ -3628,7 +3676,7 @@
       "name": "Where can precision be reduced safely across training and inference?",
       "description": "Low-precision training, PTQ/calibration, quantized caches/state and cross-stage precision parity.",
       "planner_gate": "Gated on non-bf16/fp16/fp32 target_precision or quantization_allowed=true (otherwise conditional branch).",
-      "primary_count": 29,
+      "primary_count": 30,
       "secondary_count": 20,
       "brief_path": "groups/precision-lowbit.md",
       "techniques": [
@@ -4712,6 +4760,54 @@
             "S11"
           ],
           "confidence": "high"
+        },
+        {
+          "id": 326,
+          "slug": "unrotated-sidecars-outside-hadamard-quantization",
+          "title": "Keep low-rank sidecars outside Hadamard weight rotations",
+          "primary_group": "precision-lowbit",
+          "secondary_groups": [
+            "attention-position-longrange"
+          ],
+          "categories": [
+            "quantization-low-precision",
+            "training-optimization"
+          ],
+          "stages": [
+            {
+              "code": "S3",
+              "stage": "feasibility-exploration",
+              "role": "decide"
+            },
+            {
+              "code": "S5",
+              "stage": "prototype-infrastructure",
+              "role": "implement"
+            },
+            {
+              "code": "S6",
+              "stage": "small-controlled-studies",
+              "role": "validate"
+            },
+            {
+              "code": "S8",
+              "stage": "context-modality-adaptation",
+              "role": "implement"
+            },
+            {
+              "code": "S10",
+              "stage": "serving-validation",
+              "role": "validate"
+            }
+          ],
+          "stage_codes": [
+            "S3",
+            "S5",
+            "S6",
+            "S8",
+            "S10"
+          ],
+          "confidence": "medium"
         }
       ]
     },
@@ -5328,7 +5424,7 @@
       "name": "Which kernels and compiler optimizations address measured bottlenecks?",
       "description": "Fused/persistent kernels, kernel lowering/codegen and bottleneck-driven execution optimizations.",
       "planner_gate": "Gated on measured_bottlenecks/profile_available, or priority in {latency, throughput} with context >= 32768 or total_parameters >= 20B.",
-      "primary_count": 38,
+      "primary_count": 39,
       "secondary_count": 70,
       "brief_path": "groups/kernels-compiler-bottlenecks.md",
       "techniques": [
@@ -6649,6 +6745,48 @@
             "S10"
           ],
           "confidence": "medium"
+        },
+        {
+          "id": 328,
+          "slug": "dirty-slot-rescans-for-tiled-mes-kv-prefill",
+          "title": "Rescan changed slots after tiled KV similarity precomputation",
+          "primary_group": "kernels-compiler-bottlenecks",
+          "secondary_groups": [
+            "serving-state-topology"
+          ],
+          "categories": [
+            "inference-serving-kernels",
+            "kv-cache-long-context"
+          ],
+          "stages": [
+            {
+              "code": "S3",
+              "stage": "feasibility-exploration",
+              "role": "decide"
+            },
+            {
+              "code": "S5",
+              "stage": "prototype-infrastructure",
+              "role": "implement"
+            },
+            {
+              "code": "S6",
+              "stage": "small-controlled-studies",
+              "role": "validate"
+            },
+            {
+              "code": "S10",
+              "stage": "serving-validation",
+              "role": "validate"
+            }
+          ],
+          "stage_codes": [
+            "S3",
+            "S5",
+            "S6",
+            "S10"
+          ],
+          "confidence": "medium"
         }
       ]
     },
@@ -7876,7 +8014,7 @@
       "name": "How should teachers be selected and knowledge distilled?",
       "description": "Teacher routing/scoring, on/off-policy distillation objectives and teacher-output plumbing.",
       "planner_gate": "Gated on available_teachers being provided; skipped for serving_only.",
-      "primary_count": 12,
+      "primary_count": 13,
       "secondary_count": 5,
       "brief_path": "groups/distillation-teachers.md",
       "techniques": [
@@ -8262,6 +8400,49 @@
             "S6",
             "S9",
             "S10"
+          ],
+          "confidence": "medium"
+        },
+        {
+          "id": 327,
+          "slug": "cascade-distillation-for-multistream-residual-drift",
+          "title": "Correct accumulated residual drift with layerwise cascade distillation",
+          "primary_group": "distillation-teachers",
+          "secondary_groups": [
+            "attention-position-longrange"
+          ],
+          "categories": [
+            "training-optimization",
+            "rl-distillation-agents",
+            "architecture-moe"
+          ],
+          "stages": [
+            {
+              "code": "S3",
+              "stage": "feasibility-exploration",
+              "role": "decide"
+            },
+            {
+              "code": "S5",
+              "stage": "prototype-infrastructure",
+              "role": "implement"
+            },
+            {
+              "code": "S6",
+              "stage": "small-controlled-studies",
+              "role": "validate"
+            },
+            {
+              "code": "S8",
+              "stage": "context-modality-adaptation",
+              "role": "implement"
+            }
+          ],
+          "stage_codes": [
+            "S3",
+            "S5",
+            "S6",
+            "S8"
           ],
           "confidence": "medium"
         }
@@ -9198,7 +9379,7 @@
       "name": "When is speculative decoding worthwhile and how is state restored?",
       "description": "Draft models/methods, acceptance/verification scheduling and speculative state rollback.",
       "planner_gate": "Gated on speculative_decoding=true or (priority='latency' and max_generation_tokens >= 512).",
-      "primary_count": 22,
+      "primary_count": 23,
       "secondary_count": 7,
       "brief_path": "groups/speculative-decoding.md",
       "techniques": [
@@ -9978,6 +10159,42 @@
             "S10"
           ],
           "confidence": "medium"
+        },
+        {
+          "id": 329,
+          "slug": "stage-speculative-kv-before-bank-eviction",
+          "title": "Stage speculative KV before committing episodic bank evictions",
+          "primary_group": "speculative-decoding",
+          "secondary_groups": [
+            "serving-state-topology"
+          ],
+          "categories": [
+            "inference-serving-kernels",
+            "kv-cache-long-context"
+          ],
+          "stages": [
+            {
+              "code": "S5",
+              "stage": "prototype-infrastructure",
+              "role": "implement"
+            },
+            {
+              "code": "S6",
+              "stage": "small-controlled-studies",
+              "role": "validate"
+            },
+            {
+              "code": "S10",
+              "stage": "serving-validation",
+              "role": "validate"
+            }
+          ],
+          "stage_codes": [
+            "S5",
+            "S6",
+            "S10"
+          ],
+          "confidence": "medium"
         }
       ]
     },
@@ -9987,8 +10204,8 @@
       "name": "How will inference state, caching, scheduling and serving topology be managed?",
       "description": "KV/state caching and tiering, prefix reuse, admission/scheduling and serving parallelism/topology.",
       "planner_gate": "Active across workflows when serving/deployment is in scope.",
-      "primary_count": 44,
-      "secondary_count": 70,
+      "primary_count": 45,
+      "secondary_count": 73,
       "brief_path": "groups/serving-state-topology.md",
       "techniques": [
         {
@@ -11461,6 +11678,48 @@
           "stage_codes": [
             "S3",
             "S5",
+            "S10"
+          ],
+          "confidence": "medium"
+        },
+        {
+          "id": 325,
+          "slug": "landmark-salience-with-token-span-protection",
+          "title": "Protect split identifiers during landmark KV eviction",
+          "primary_group": "serving-state-topology",
+          "secondary_groups": [
+            "attention-position-longrange"
+          ],
+          "categories": [
+            "kv-cache-long-context",
+            "attention-sequence"
+          ],
+          "stages": [
+            {
+              "code": "S3",
+              "stage": "feasibility-exploration",
+              "role": "decide"
+            },
+            {
+              "code": "S5",
+              "stage": "prototype-infrastructure",
+              "role": "implement"
+            },
+            {
+              "code": "S6",
+              "stage": "small-controlled-studies",
+              "role": "validate"
+            },
+            {
+              "code": "S10",
+              "stage": "serving-validation",
+              "role": "validate"
+            }
+          ],
+          "stage_codes": [
+            "S3",
+            "S5",
+            "S6",
             "S10"
           ],
           "confidence": "medium"
@@ -22653,6 +22912,265 @@
         "S11"
       ],
       "confidence": "high"
+    },
+    {
+      "id": 324,
+      "slug": "disjoint-mes-kv-retrofit",
+      "title": "Bound global KV in hybrid checkpoints with a disjoint MES-KV bank",
+      "primary_group": "attention-position-longrange",
+      "secondary_groups": [
+        "serving-state-topology"
+      ],
+      "categories": [
+        "kv-cache-long-context",
+        "attention-sequence"
+      ],
+      "stages": [
+        {
+          "code": "S3",
+          "stage": "feasibility-exploration",
+          "role": "decide"
+        },
+        {
+          "code": "S5",
+          "stage": "prototype-infrastructure",
+          "role": "implement"
+        },
+        {
+          "code": "S6",
+          "stage": "small-controlled-studies",
+          "role": "validate"
+        },
+        {
+          "code": "S8",
+          "stage": "context-modality-adaptation",
+          "role": "implement"
+        },
+        {
+          "code": "S10",
+          "stage": "serving-validation",
+          "role": "validate"
+        }
+      ],
+      "stage_codes": [
+        "S3",
+        "S5",
+        "S6",
+        "S8",
+        "S10"
+      ],
+      "confidence": "medium"
+    },
+    {
+      "id": 325,
+      "slug": "landmark-salience-with-token-span-protection",
+      "title": "Protect split identifiers during landmark KV eviction",
+      "primary_group": "serving-state-topology",
+      "secondary_groups": [
+        "attention-position-longrange"
+      ],
+      "categories": [
+        "kv-cache-long-context",
+        "attention-sequence"
+      ],
+      "stages": [
+        {
+          "code": "S3",
+          "stage": "feasibility-exploration",
+          "role": "decide"
+        },
+        {
+          "code": "S5",
+          "stage": "prototype-infrastructure",
+          "role": "implement"
+        },
+        {
+          "code": "S6",
+          "stage": "small-controlled-studies",
+          "role": "validate"
+        },
+        {
+          "code": "S10",
+          "stage": "serving-validation",
+          "role": "validate"
+        }
+      ],
+      "stage_codes": [
+        "S3",
+        "S5",
+        "S6",
+        "S10"
+      ],
+      "confidence": "medium"
+    },
+    {
+      "id": 326,
+      "slug": "unrotated-sidecars-outside-hadamard-quantization",
+      "title": "Keep low-rank sidecars outside Hadamard weight rotations",
+      "primary_group": "precision-lowbit",
+      "secondary_groups": [
+        "attention-position-longrange"
+      ],
+      "categories": [
+        "quantization-low-precision",
+        "training-optimization"
+      ],
+      "stages": [
+        {
+          "code": "S3",
+          "stage": "feasibility-exploration",
+          "role": "decide"
+        },
+        {
+          "code": "S5",
+          "stage": "prototype-infrastructure",
+          "role": "implement"
+        },
+        {
+          "code": "S6",
+          "stage": "small-controlled-studies",
+          "role": "validate"
+        },
+        {
+          "code": "S8",
+          "stage": "context-modality-adaptation",
+          "role": "implement"
+        },
+        {
+          "code": "S10",
+          "stage": "serving-validation",
+          "role": "validate"
+        }
+      ],
+      "stage_codes": [
+        "S3",
+        "S5",
+        "S6",
+        "S8",
+        "S10"
+      ],
+      "confidence": "medium"
+    },
+    {
+      "id": 327,
+      "slug": "cascade-distillation-for-multistream-residual-drift",
+      "title": "Correct accumulated residual drift with layerwise cascade distillation",
+      "primary_group": "distillation-teachers",
+      "secondary_groups": [
+        "attention-position-longrange"
+      ],
+      "categories": [
+        "training-optimization",
+        "rl-distillation-agents",
+        "architecture-moe"
+      ],
+      "stages": [
+        {
+          "code": "S3",
+          "stage": "feasibility-exploration",
+          "role": "decide"
+        },
+        {
+          "code": "S5",
+          "stage": "prototype-infrastructure",
+          "role": "implement"
+        },
+        {
+          "code": "S6",
+          "stage": "small-controlled-studies",
+          "role": "validate"
+        },
+        {
+          "code": "S8",
+          "stage": "context-modality-adaptation",
+          "role": "implement"
+        }
+      ],
+      "stage_codes": [
+        "S3",
+        "S5",
+        "S6",
+        "S8"
+      ],
+      "confidence": "medium"
+    },
+    {
+      "id": 328,
+      "slug": "dirty-slot-rescans-for-tiled-mes-kv-prefill",
+      "title": "Rescan changed slots after tiled KV similarity precomputation",
+      "primary_group": "kernels-compiler-bottlenecks",
+      "secondary_groups": [
+        "serving-state-topology"
+      ],
+      "categories": [
+        "inference-serving-kernels",
+        "kv-cache-long-context"
+      ],
+      "stages": [
+        {
+          "code": "S3",
+          "stage": "feasibility-exploration",
+          "role": "decide"
+        },
+        {
+          "code": "S5",
+          "stage": "prototype-infrastructure",
+          "role": "implement"
+        },
+        {
+          "code": "S6",
+          "stage": "small-controlled-studies",
+          "role": "validate"
+        },
+        {
+          "code": "S10",
+          "stage": "serving-validation",
+          "role": "validate"
+        }
+      ],
+      "stage_codes": [
+        "S3",
+        "S5",
+        "S6",
+        "S10"
+      ],
+      "confidence": "medium"
+    },
+    {
+      "id": 329,
+      "slug": "stage-speculative-kv-before-bank-eviction",
+      "title": "Stage speculative KV before committing episodic bank evictions",
+      "primary_group": "speculative-decoding",
+      "secondary_groups": [
+        "serving-state-topology"
+      ],
+      "categories": [
+        "inference-serving-kernels",
+        "kv-cache-long-context"
+      ],
+      "stages": [
+        {
+          "code": "S5",
+          "stage": "prototype-infrastructure",
+          "role": "implement"
+        },
+        {
+          "code": "S6",
+          "stage": "small-controlled-studies",
+          "role": "validate"
+        },
+        {
+          "code": "S10",
+          "stage": "serving-validation",
+          "role": "validate"
+        }
+      ],
+      "stage_codes": [
+        "S5",
+        "S6",
+        "S10"
+      ],
+      "confidence": "medium"
     }
   ]
 }

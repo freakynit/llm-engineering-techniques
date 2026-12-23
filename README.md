@@ -6,7 +6,8 @@ Built primarily for agentic LLM workflows (CLI, MCP server, generated maps/brief
 
 ## What's inside
 
-- **`techniques.sqlite3`** — Single source of truth: 323 techniques, 768-d L2-normalized embeddings, 1122 citations across 394 resources, 10 subject categories, 15 decision groups, 11 lifecycle stages, structured per-technique planning guidance, 562 relationship edges, and 3 explicit external requirements.
+- **`techniques.sqlite3`** — Single source of truth: 329 techniques, 768-d L2-normalized embeddings, 1168 citations across 403 resources, 10 subject categories, 15 decision groups, 11 lifecycle stages, structured per-technique planning guidance, 578 relationship edges, and 3 explicit external requirements.
+- **[MES-KV technical report](source-12/mes_retrofit.pdf)** — Entries 324–329 cover Qwenling’s bounded KV cache, sidecar training and runtime. Entry 216 compares retrieval at different bank sizes.
 - **`docs/catalog-map.md` & `docs/catalog-map.json`** — Generated one-line-per-technique map grouped by decision group (scannable in one read).
 - **`docs/groups/*.md`** — 15 generated decision-group briefs (decisions, tradeoffs, skip reasons, failure modes, key relationships, and secondary members).
 - **`catalog_api.py`** — Shared read-only query, planning, and doc-rendering layer used by all interfaces.
